@@ -39,6 +39,7 @@ pub fn run() -> ExitCode {
         Command::Init(args) => commands::init::run(&args),
         Command::Build(args) => commands::build::run(&args),
         Command::Clean(args) => commands::clean::run(&args),
+        Command::External(args) => return commands::external::run(&args),
     };
 
     match result {

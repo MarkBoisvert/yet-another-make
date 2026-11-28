@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use clap::builder::styling::{AnsiColor, Color, Style, Styles};
@@ -86,6 +87,9 @@ pub enum Command {
     Build(BuildArgs),
     /// Remove the target directory
     Clean(CleanArgs),
+    /// Any other command runs `yam-<verb>` from `PATH` with the remaining arguments
+    #[command(external_subcommand)]
+    External(Vec<OsString>),
 }
 
 #[derive(Args)]
