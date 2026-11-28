@@ -158,6 +158,12 @@ breakdown and rationale). Summary:
 * **Bootstrap problem**: how a fresh `yam` install obtains its *first*
   toolchain artifact before `yam` itself is present to pull it (likely an
   installer script, similar to `rustup`, rather than solved inside `yam`).
+  Answered for the bare-binary channels (crates.io and the GitHub Release
+  archives): `yam` is already installed there, so the user runs
+  `yam toolchain install` once, and a build without a toolchain stops with a
+  `help:` saying so (it never downloads one itself); see
+  [release.md](release.md)'s Bare-Binary Installs. Still open for the bundled
+  channels.
 * **Default bundled skeleton set**: exactly which targets' lightweight
   skeletons (not the full `libcxx/` bundle) get vendored into every `yam`
   install by default, beyond the host's own native triplet.
