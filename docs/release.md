@@ -219,32 +219,43 @@ has no system tree, and the two-tier rule behaves like this:
    which holds Cargo's and rustup's own executables, not Clang. Not finding anything
    there isn't an error; resolution simply moves on.
 
-**The default toolchain and the host's target are installed into user space on
-first use, instead of being bundled.** When a build needs a toolchain or target that
-neither tier has:
-* **Toolchain:** `yam` fetches the release's default toolchain version into
-  `$HOME/.yam/toolchain/<version>/` (or `%LOCALAPPDATA%\YAM\toolchain\<version>\`),
-  the same way `yam toolchain install <version>` does, and prints a status line
-  saying so. Later builds find it in tier 1. Which version a `yam` release pins as
-  its default is the versioning question still open in
-  [toolchains.md](toolchains.md).
-* **Host target:** its `libcxx/` archives are built locally on first use and cached
-  under `$HOME/.yam/targets/<target-triple>/` (or the `%LOCALAPPDATA%` equivalent),
+**Nothing is bundled, so the user installs the toolchain once, and the host's target
+is built on first use.**
+* **Toolchain: installed explicitly, never by a build.** Installing or switching a
+  compiler is a deliberate action (toolchains.md's "`yam toolchain` command
+  surface"), and a build that quietly downloaded a whole toolchain would surprise
+  users, and fail or stall in CI, offline and on metered connections. When neither
+  tier has a toolchain, the build stops before compiling anything:
+
+  ```text
+  error: no toolchain is installed
+
+  help: run `yam toolchain install` to install the default toolchain (<version>)
+  ```
+
+  `yam toolchain install` with no version installs the release's default
+  toolchain into `$HOME/.yam/toolchain/<version>/` (or
+  `%LOCALAPPDATA%\YAM\toolchain\<version>\`), and later builds find it in tier 1.
+  Which version a `yam` release pins as its default is the versioning question
+  still open in [toolchains.md](toolchains.md). Whether `YAM_CXX` stays as an
+  explicit escape hatch to a system Clang is decided with #30 and #32.
+* **Host target: built on first use.** Its `libcxx/` archives are built locally the
+  first time a build needs them and cached under
+  `$HOME/.yam/targets/<target-triple>/` (or the `%LOCALAPPDATA%` equivalent),
   exactly like any triplet that isn't bundled (toolchains.md's "Target resolution
-  (v1)"). The first build pays that cost once (~20-30s); later builds don't.
-* **Offline:** if the toolchain can't be fetched, the build fails with an `error:`
-  naming the version it needs and a `help:` to run `yam toolchain install` once a
-  network is available. Whether `YAM_CXX` stays as an explicit escape hatch to a
-  system Clang is decided with #30 and #32.
+  (v1)"). This stays implicit: it needs no network and uses the toolchain the user
+  already installed. The first build pays that cost once (~20-30s); later builds
+  don't.
 
 This also answers toolchains.md's bootstrap question for these channels: `yam` is
-already installed, so it fetches its own first toolchain. The question stays open
-for the bundled channels.
+already installed, so the user runs `yam toolchain install` once, and the hint
+says so. The question stays open for the bundled channels.
 
 **Upgrading and removing.** `cargo install` (or `cargo binstall`) replaces only the
 binary. Toolchains and targets in user space are kept across `yam` upgrades. If the
-new release pins a different default toolchain, it's fetched on the next build that
-needs it. `cargo uninstall yet-another-make` removes only the binary as well, so
+new release pins a different default toolchain, builds keep using an installed one
+until the user runs `yam toolchain install` or `yam toolchain update`; how a build
+reports that a newer default exists is part of #30. `cargo uninstall yet-another-make` removes only the binary as well, so
 removing `$HOME/.yam/` (or `%LOCALAPPDATA%\YAM\`) is a separate, manual step.
 
 **Until M3 (#30, #32).** `yam` doesn't install toolchains yet. Every channel uses the

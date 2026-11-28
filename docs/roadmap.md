@@ -137,8 +137,11 @@ yet-another-make/
      it.
    - Define how two-tier path resolution behaves there. Tier 1 (user space:
      `$HOME/.yam` / `%LOCALAPPDATA%\YAM`) works as usual. Tier 2 (relative to the
-     binary) finds nothing, so the default toolchain and target must be installed into
-     user space on first use instead of being bundled.
+     binary) finds nothing, so the default toolchain and target live in user space
+     instead of being bundled.
+   - The toolchain is never downloaded by a build: one without a toolchain stops with
+     a `help:` to run `yam toolchain install` (#30). The host target's `libcxx/` is
+     still built on first use, which needs no network.
    - Document crates.io as a distribution channel alongside RPM, DEB, Snap, Windows
      and macOS.
 
@@ -409,6 +412,9 @@ Acceptance criteria quote the C++ prototype's behavior, which becomes the first 
 30. **`yam toolchain install <version>` / `yam toolchain update`** (toolchain)
     - `blocked` on the versioning/tagging scheme in `docs/toolchains.md`. Settle that
       before M3 starts.
+    - With no `<version>`, `yam toolchain install` installs the release's default
+      toolchain. A build with no toolchain recommends that command (#9,
+      `docs/release.md`).
 31. **Local libc++ build for an uncached target triplet** (toolchain)
     - Happens transparently on first use, per `docs/toolchains.md`.
 32. **Two-tier path resolution** (toolchain)
