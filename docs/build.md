@@ -59,7 +59,8 @@ Yam.toml ─► target model ─► source discovery ─► toolchain ─► std
 5. **Ensure a `std.pcm`** for each distinct standard in use (see [std.pcm](#stdpcm--decided)).
 6. **Scan** new and changed files for module provides/requires (#21, #22). One
    `clang-scan-deps -format=p1689` call covers every file whose scan isn't cached
-   (`src/engine/scan.rs`, `src/engine/scan_cache.rs`).
+   (`src/engine/scan.rs`, `src/engine/scan_cache.rs`). A project below C++20 is
+   never scanned.
 7. **Build the graph** of module interfaces, objects, `std.pcm` and link steps (#24).
 8. **Decide staleness** for each node (#24), as it's reached: a node runs only when
    its output is stale.
@@ -98,6 +99,11 @@ process.
     doesn't cover the file's path, so identical files share a result.
   - Only new or changed files are rescanned.
   - **A no-op build performs zero scans** and starts no `clang-scan-deps` process.
+  - **A project below C++20 is never scanned** (#28). Its files can't declare or
+    import a module, so each one has no module dependencies. Scanning them cost a
+    `clang-scan-deps` start on every edit, which `cmake --build` doesn't pay for the
+    same project (`leaf-impl` at 1k units, 756 → 705 ms on static musl). A `.cppm`
+    in such a project fails with the same error as before: it declares no module.
   - The key also covers the contents of the project headers the file was last
     compiled with (from its depfile, #23). A header change that adds or removes an
     `import`, or flips a macro around one, rescans the files that include it.
@@ -109,6 +115,10 @@ process.
     thousand headers per file, and toolchain headers change only with the toolchain,
     whose path and version are already part of every key.
   - The record is part of the state file (#26), keyed by object file.
+  - Reading a depfile is linear in its length. A unit high in a 10k-unit legacy
+    graph lists up to about 1,800 headers, and the main thread reads each depfile
+    as its compile finishes, so a parser that checked each header against the ones
+    before it cost 19 s of a build there (#28).
 - **A native fast-path scanner is deferred** (#29). C++20 restricts module
   declarations at the top of a file enough that, when no `#if` or macros surround
   them, yam could read them directly. That is built only if #28 shows scanning still
@@ -213,6 +223,17 @@ named in `links`.
   calls alone, and `touch`, `git checkout` and a save without changes rebuild nothing.
   The scan key's source and header hashes come from the same table, so the scan
   doesn't read unchanged files either.
+- **An archive's hash is derived, not read** (#28). An archive's contents follow
+  from its command and its objects, whose hashes are already known. So when yam
+  writes one, it records `blake3("yam-derived" ‖ command hash ‖ object hashes)`
+  with the archive's new stat instead of reading it back; the link then compares
+  that. Reading and hashing the 205 MB archive of a 1k-unit legacy project cost
+  about 140 ms of every edit build (`leaf-impl` 756 → 617 ms on static musl), which
+  ninja, comparing mtimes, doesn't pay.
+  While the archive's stat holds, the derived hash stands. Anything else that
+  rewrites it changes its stat, so its real contents are hashed and differ, and the
+  link reruns. Rewriting it from the same objects derives the same hash, so the
+  link stays fresh.
 - **Header paths are interned** (#65). The header record stores each header once and
   each object's headers as ids. A build resolves each header id once, to its id in
   the output record and a digest of its path and contents, so checking an object's

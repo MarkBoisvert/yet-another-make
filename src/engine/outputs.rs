@@ -468,6 +468,37 @@ impl Outputs {
         self.changed = true;
     }
 
+    /// [`Self::record`] for an output whose contents follow from its command and
+    /// inputs alone, such as an archive, which a step just wrote. Rather than read
+    /// it back to hash it (an archive grows with the project: 200 MB at 1k units),
+    /// its hash is derived from that command and those inputs' hashes, and kept
+    /// with the stat it has now. While that stat holds, steps that read it see the
+    /// derived hash. Anything else that rewrites it changes its stat, so its real
+    /// contents are hashed again, and those differ from the derived hash.
+    pub fn record_derived(&mut self, output: &Path, command: CommandHash, inputs: &[PathBuf]) {
+        self.record(output, command, inputs);
+        let id = self.intern(output);
+        let entry = self.entries.get(&id).copied();
+        let (Some(entry), Some(stat)) = (entry, Stat::of(output)) else {
+            self.invalidate(output);
+            return;
+        };
+        let mut hasher = blake3::Hasher::new();
+        hasher.update(b"yam-derived\0");
+        hasher.update(&entry.command);
+        for &(_, hash) in &self.inputs[entry.range()] {
+            hasher.update(&self.hashes[hash as usize]);
+        }
+        let hash = self.hash_id(hasher.finalize().as_bytes());
+        self.set_seen(id, stat, hash);
+        let slot = id as usize;
+        if self.current.len() <= slot {
+            self.current.resize(slot + 1, Current::Unchecked);
+        }
+        self.current[slot] = Current::Hash(hash);
+        self.changed = true;
+    }
+
     /// Make `output`'s entry `command` and `inputs`, appended to the input buffer.
     fn set_entry(&mut self, output: u32, command: [u8; 32], inputs: &[(u32, u32)]) {
         let start = u32::try_from(self.inputs.len()).unwrap_or(u32::MAX);
@@ -653,6 +684,56 @@ mod tests {
         state.outputs.record(&p.object, command("cc"), &inputs);
         state.save().unwrap();
         p.load()
+    }
+
+    #[test]
+    fn an_archive_hash_is_derived_not_read() {
+        let p = project();
+        let archive = p.dir.path().join("liba.a");
+        let app = p.dir.path().join("app");
+        let objects = std::slice::from_ref(&p.object);
+        let libs = std::slice::from_ref(&archive);
+        let mut state = built(&p);
+
+        fs::write(&archive, "archive v1").unwrap();
+        set_mtime(&archive, 2_000);
+        state
+            .outputs
+            .record_derived(&archive, command("ar"), objects);
+        let derived = state.outputs.contents(&archive).unwrap();
+        assert_ne!(derived, blake3::hash(b"archive v1"), "it read the archive");
+        assert!(!state.outputs.is_fresh(&app, command("ld"), libs));
+        fs::write(&app, "app").unwrap();
+        state.outputs.record(&app, command("ld"), libs);
+        state.save().unwrap();
+
+        // The next build keeps the derived hash while the archive's stat holds.
+        let mut state = p.load();
+        assert!(state.outputs.is_fresh(&archive, command("ar"), objects));
+        assert_eq!(state.outputs.contents(&archive), Some(derived));
+        assert!(state.outputs.is_fresh(&app, command("ld"), libs));
+
+        // Rewriting it from the same inputs derives the same hash, so the link
+        // stays fresh.
+        fs::write(&archive, "archive v1, rewritten").unwrap();
+        set_mtime(&archive, 3_000);
+        state.outputs.invalidate(&archive);
+        state
+            .outputs
+            .record_derived(&archive, command("ar"), objects);
+        assert!(state.outputs.is_fresh(&app, command("ld"), libs));
+        state.save().unwrap();
+
+        // Anything else that rewrites it changes its stat, so its contents are
+        // hashed, and the link is stale.
+        fs::write(&archive, "replaced by hand").unwrap();
+        set_mtime(&archive, 4_000);
+        let mut state = p.load();
+        assert_eq!(
+            state.outputs.contents(&archive),
+            Some(blake3::hash(b"replaced by hand"))
+        );
+        assert!(!state.outputs.is_fresh(&app, command("ld"), libs));
     }
 
     #[test]

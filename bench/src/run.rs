@@ -170,6 +170,7 @@ pub fn run(plan: &Plan) -> Result<()> {
                         tool.label()
                     );
                     let command = build_command(tool, &dir, &build, plan);
+                    catch_up(tool, &dir, &build, plan)?;
                     let prepare = prepare_command(scenario, tool, &bench, &dir, &build, plan);
                     let runs = runs_for(scenario, units);
                     let (mean, stddev, min, max) = hyperfine(&command, prepare.as_deref(), runs)?;
@@ -226,6 +227,37 @@ fn prepare_project(dir: &Path, style: Style, units: usize, jobs: usize) -> Resul
         .context("failed to run `cmake --build`")?;
     if !status.success() {
         bail!("the initial build of `{}` failed", dir.display());
+    }
+    Ok(())
+}
+
+/// Bring `tool`'s build up to date with the source tree before timing it.
+///
+/// Every tool builds the same tree, and `bench edit` flips a marker back and forth,
+/// so the edits timed for one tool leave the others behind. Without this, a tool's
+/// first timed run would also rebuild the previous cell's edits, or, after an odd
+/// number of flips, find the content it last built and compile nothing.
+fn catch_up(tool: Tool, dir: &Path, build: &Path, plan: &Plan) -> Result<()> {
+    let jobs = plan.jobs.to_string();
+    let mut command = if let (Tool::Yam, Some(yam)) = (tool, plan.yam.as_deref()) {
+        let mut command = Command::new(yam);
+        command.args(["build", "-j", &jobs]).arg(dir);
+        command
+    } else {
+        // `ninja` alone can't regenerate after `add-unit`; `cmake --build` can.
+        let mut command = Command::new("cmake");
+        command
+            .arg("--build")
+            .arg(build)
+            .args(["--parallel", &jobs]);
+        command
+    };
+    let status = command
+        .stdout(std::process::Stdio::null())
+        .status()
+        .context("failed to run the catch-up build")?;
+    if !status.success() {
+        bail!("the catch-up build for {} failed", tool.label());
     }
     Ok(())
 }

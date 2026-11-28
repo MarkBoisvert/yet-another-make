@@ -4,23 +4,39 @@
 //! `\`, a space inside a path is written `\ `, `#` as `\#` and `$` as `$$`. Any other
 //! backslash is part of the path, as in a Windows path like `C:\src\a.h`.
 
+use rustc_hash::{FxBuildHasher, FxHashSet};
+
 /// Every dependency in the depfile `text`, in order, without duplicates. The targets
 /// (the words ending in `:`) aren't included.
 #[must_use]
 pub fn parse(text: &str) -> Vec<String> {
-    let mut deps: Vec<String> = Vec::new();
+    let words = words(text);
+    // Which words are dependencies seen for the first time. A unit high in a large
+    // legacy graph lists thousands of headers, so checking each against the ones
+    // before it would be quadratic; at 10k units that took 19 s of a build.
+    let mut seen = FxHashSet::with_capacity_and_hasher(words.len(), FxBuildHasher);
     let mut in_rule = false;
-    for (word, line_end) in words(text) {
-        if !in_rule {
-            in_rule = word.ends_with(':');
-        } else if !deps.contains(&word) {
-            deps.push(word);
-        }
-        if line_end {
-            in_rule = false;
-        }
-    }
-    deps
+    let keep: Vec<bool> = words
+        .iter()
+        .map(|(word, line_end)| {
+            let keep = if in_rule {
+                seen.insert(word.as_str())
+            } else {
+                in_rule = word.ends_with(':');
+                false
+            };
+            if *line_end {
+                in_rule = false;
+            }
+            keep
+        })
+        .collect();
+    drop(seen);
+    words
+        .into_iter()
+        .zip(keep)
+        .filter_map(|((word, _), keep)| keep.then_some(word))
+        .collect()
 }
 
 /// The depfile's words, each with whether it ends a logical line.
