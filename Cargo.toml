@@ -1,6 +1,6 @@
 [package]
 name = "yet-another-make"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "A Cargo-style build tool for modern C++ (C++20 modules first). Installs the `yam` binary."
@@ -9,6 +9,17 @@ readme = "README.md"
 keywords = ["cpp", "build-tool", "modules", "cargo", "clang"]
 categories = ["development-tools::build-utils", "command-line-utilities"]
 include = ["/src", "/Cargo.toml", "/Cargo.lock", "/README.md", "/LICENSE-MIT", "/LICENSE-APACHE"]
+
+# `cargo binstall` downloads the binaries that .github/workflows/release.yml attaches
+# to each GitHub Release. Linux has musl binaries only; binstall falls back to them on
+# a glibc host.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/yam-{ target }{ archive-suffix }"
+bin-dir = "yam-{ target }/{ bin }{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
 
 [lib]
 name = "yet_another_make"

@@ -8,9 +8,11 @@ C++20 modules and full support for legacy header-based code. It's meant to
 replace the usual stack of Conan + CMake + Make/Ninja with a single binary
 and a single config file.
 
-> **Status: early development.** YAM is a work in progress and not yet
-> usable for real projects. The design goals below describe where the
-> project is headed; check back for progress.
+> **Status: early development.** `yam` builds single projects today, with
+> C++20 modules or legacy headers, and it beats CMake + ninja on the
+> [benchmarks](https://github.com/MarkBoisvert/yet-another-make/blob/main/docs/bench.md). Dependencies, packages and managed toolchains
+> aren't implemented yet; see the
+> [roadmap](https://github.com/MarkBoisvert/yet-another-make/blob/main/docs/roadmap.md).
 
 ## Why
 
@@ -36,23 +38,58 @@ YAM's goal is to collapse that stack:
 
 - Package management: publish, fetch, and lock dependencies, similar to
   `cargo add` / `Cargo.lock`.
-- Incremental, parallel builds driven by a dependency graph derived
-  directly from your source (including module interfaces).
-- A single `Yam.toml`-style manifest per project.
 - Reproducible builds across compilers and platforms.
 
-None of the above is implemented yet — the repository currently contains
-only the initial project skeleton.
+## What works today
+
+- `yam init` creates a project: a `Yam.toml` and a modules-first source tree
+  (`--lib` for a library, `--legacy` for headers).
+- `yam build` compiles the project's library and binaries in parallel
+  (`--release`, `-j`, `--keep-going`). It rebuilds only what changed, by
+  content hash, so a no-op build of 10,000 units takes about 0.1–0.2 s.
+- `yam clean` removes the build directory.
+
+Dependencies (`[dependencies]` in `Yam.toml`) are parsed but not built yet.
+
+## Requirements
+
+`yam` uses the Clang on your system until it can install its own toolchain:
+
+- **Clang 22 or newer**, with `clang-scan-deps` of the same version and libc++
+  (including its `std` module sources, for `import std`).
+- `yam` finds `clang++` on `PATH` (also as `clang++-22` and later), or where
+  `YAM_CXX` points. `YAM_CLANG_SCAN_DEPS` overrides `clang-scan-deps` the same
+  way.
+- Linux and macOS are tested in CI. On Windows, `yam` runs, but building needs
+  a Clang with libc++, which the usual Windows LLVM installers don't include.
 
 ## Installing
+
+Prebuilt binaries (static on Linux), with
+[cargo-binstall](https://github.com/cargo-bins/cargo-binstall):
+
+```sh
+cargo binstall yet-another-make
+```
+
+Or download them from
+[GitHub Releases](https://github.com/MarkBoisvert/yet-another-make/releases).
+
+From source, which builds against your system's C library:
 
 ```sh
 cargo install yet-another-make
 ```
 
-This installs the `yam` binary. Only `yam init` is available so far; see the
-[roadmap](https://github.com/MarkBoisvert/yet-another-make/blob/main/docs/roadmap.md)
-for what's next.
+A static Linux build from source needs the musl target and a musl C compiler
+(`musl-tools` on Debian and Ubuntu):
+
+```sh
+rustup target add x86_64-unknown-linux-musl
+cargo install --target x86_64-unknown-linux-musl yet-another-make
+```
+
+Each installs the `yam` binary.
 
 ## Building from source
 
