@@ -113,7 +113,7 @@ $HOME/
     │       ├── libgcc/
     │       └── libcxx/                 # lib/ only — no modules/, see note below
     └── toolchain/                      # Writable User Extension Toolchain Versions
-        └── 23.0.0/                     # Dynamically installed via 'yam toolchain install <version>'
+        └── 23.1.0-1/                   # Dynamically installed via 'yam toolchain install <version>'
             ├── clang, clang++, lld, lldb, lldb-server,
             │   clangd, clang-format, clang-tidy, clang-scan-deps
             └── lib/clang/23/include/
@@ -181,7 +181,7 @@ As on Linux/macOS, there is no explicit `yam target add` command in v1 — when 
     │       ├── libcxx\
     │       └── share\
     └── toolchain\                      # Dynamically installed toolchain versions
-        └── 23.0.0\                     # Via 'yam toolchain install <version>'
+        └── 23.1.0-1\                   # Via 'yam toolchain install <version>'
 ```
 
 ## Packaging & Execution Mechanics

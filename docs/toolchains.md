@@ -150,11 +150,91 @@ breakdown and rationale). Summary:
   suffice," pending real measurement once `yam-toolchain`'s single-stage
   pipeline exists — see `yam-toolchain/docs/ci.md`.
 
+## Versioning and tagging — Decided (#30)
+
+How `yam-toolchain` versions and tags what it publishes, and how `yam` chooses
+which toolchain a build uses. It unblocks #30 (`yam toolchain install` / `update`)
+and gives #32 its version rule. It covers toolchain and target artifacts only; the
+package registry's naming and versioning stay open in [packages.md](packages.md),
+though they should reuse whatever this settles.
+
+### Toolchain versions
+
+* **Format: `<llvm-version>-<build>`**, for example `22.1.8-1`. `<llvm-version>` is
+  the upstream LLVM release the toolchain is built from. `<build>` starts at 1 and
+  goes up whenever `yam-toolchain` publishes a new build of the same LLVM release
+  (a build-configuration change, a backported fix, a `yam-iface` fix). The same
+  string names the `yam-toolchain` git tag (`v22.1.8-1`), the OCI tag, and the
+  user-space directory (`$HOME/.yam/toolchain/22.1.8-1/`).
+* **Not SemVer.** In SemVer, `-1` would mark a pre-release, ordered *before*
+  `22.1.8`. `yam` instead orders versions numerically by (major, minor, patch,
+  build). The format stays a valid OCI tag, which can't contain `+`.
+* **Tags are immutable.** A published tag is never pushed again; a new build gets
+  a new `<build>`. `yam` also checks digests (below), so a moved tag is detected
+  rather than trusted.
+
+### Registry layout
+
+* **Toolchains:** one repository, `ghcr.io/<owner>/yam-toolchain`, tagged by
+  toolchain version. Each tag is an **OCI image index** with one manifest per
+  host platform (Linux x86_64/aarch64, macOS x86_64/aarch64, Windows
+  x86_64/aarch64, per "Platform tiers"), so one version means the same toolchain
+  on every host. This matches packages, which are one image index per package
+  (roadmap, M4).
+* **Targets:** one repository per target triplet,
+  `ghcr.io/<owner>/yam-target/<target-triple>`, tagged with the toolchain version
+  it was built with (`yam-target/x86_64-linux-glibc2.17:22.1.8-1`). The tag
+  matches exactly, because a target's `libcxx/` is only valid for the toolchain
+  that compiled it (see [release.md](release.md)'s note on invalidation). How
+  build variants are named waits for the first variant beyond the default.
+* `<owner>` is the GitHub organization or user that hosts `yam-toolchain`. A
+  `yam` release has the registry base compiled in.
+
+### What a `yam` release pins
+
+* Each `yam` release has one **default toolchain**, compiled into the binary as a
+  version *and* the digest of its image index. `yam toolchain install` with no
+  version installs it, and the "no toolchain is installed" `help:` recommends it
+  (release.md, "Bare-Binary Installs").
+* `yam` verifies the digest of everything it downloads and records it in the
+  installed directory. A download whose digest doesn't match is an error.
+* A `yam` release is tested against its default toolchain in CI. Changing the
+  default is a `yam` release, never something a registry push can do.
+* Releases that bundle a toolchain bundle exactly that default.
+
+### Which toolchain a build uses
+
+1. **The project's pin, if it has one:** an optional `toolchain = "<version>"` in
+   `[project]` in `Yam.toml`, the exact version string, no ranges. This is the
+   "project's pinned toolchain" that `yam-iface` uses (see "C++ module interface
+   extraction" above). Pinning makes a project build with the same compiler on
+   every machine, like `rust-toolchain.toml`.
+2. **Otherwise, the release's default toolchain.**
+
+The chosen version is looked up with release.md's two-tier rule (user space, then
+the bundled layout). If it isn't installed, the build stops with an `error:` naming
+the version, and a `help:` with the exact command: `yam toolchain install
+<version>` for a pin, `yam toolchain install` for the default. A build never picks
+"the newest installed" version, so installing another toolchain can't silently
+change what an existing project builds with.
+
+### Relationship to packages
+
+The ABI fingerprint a prebuilt package records (roadmap, M4) includes the
+toolchain's **major** version, not the full version. Packages therefore stay
+usable across a patch or `<build>` change of the toolchain, and a mismatch is
+reported at resolve time as before.
+
+### Left for #30
+
+* What `yam toolchain update` does beyond installing the release's default (for
+  example, whether it looks for newer `<build>`s of the same LLVM release).
+* How `yam toolchain install` lists or removes installed versions.
+* Whether `YAM_CXX` stays as an explicit escape hatch to a system Clang (with #32).
+
 ## Open Questions (not yet decided)
 
-* **Versioning/tagging scheme**: how `yam-toolchain` releases (both
-  toolchain and target artifacts) are tagged on GHCR, and how a `yam`
-  release pins which toolchain/target versions it bundles by default.
+* **Versioning/tagging scheme**: decided; see "Versioning and tagging" above.
 * **Bootstrap problem**: how a fresh `yam` install obtains its *first*
   toolchain artifact before `yam` itself is present to pull it (likely an
   installer script, similar to `rustup`, rather than solved inside `yam`).
