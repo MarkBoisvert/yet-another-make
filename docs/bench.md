@@ -44,6 +44,13 @@ cargo run -p bench --release -- report   # print the tables below
 - **Runs:** 5 per cell. The heavy scenarios (`cold`, `touch`, `mid-iface`,
   `root-iface`) get 2 runs at 1k units and above, which keeps the whole grid to a
   few hours.
+- **Catch-up builds.** Every tool builds the same source tree, and `bench edit`
+  flips a marker back and forth, so the edits timed for one tool leave the others
+  behind. Before each cell, `bench run` brings that tool up to date with one untimed
+  build (`cmake --build` for both ninja cells). Without it, a tool's first timed run
+  also rebuilt the previous cell's edits, or, after an odd number of flips, found
+  the contents it last built and compiled nothing: a free run for a
+  content-hashing tool like yam (#28).
 
 | Scenario | Change | Expected rebuild |
 |---|---|---|
@@ -238,6 +245,83 @@ runs:
   every exited thread's stack; glibc reuses them) made no measurable difference.
 - **What's left:** `stat` calls, which cost the same with either C library, and
   setting up the memory a no-op build needs.
+
+## Edit builds against `cmake --build` (#28)
+
+A first pass of every scenario at 100 units (one round of 5 runs, static musl) had
+yam far ahead on `noop` (2.5 ms legacy, 3.0 ms modules, against 7.3 and 8.1 ms for
+ninja) and `touch` (3.6 and 4.2 ms, against 10.0 and 4.0 s), but behind
+`cmake --build` on every legacy edit scenario. Tracing a legacy `leaf-impl` build
+with `strace -f -tt` showed two costs that CMake + ninja don't have:
+- **A scan of a C++17 project.** yam ran `clang-scan-deps` on each changed file,
+  although below C++20 a file can't declare or import a module. One file's scan
+  took 34.2 ms ± 1.3 ms (`hyperfine -N -w 3 -r 20` on the command yam ran). Now
+  a project below C++20 is never scanned.
+- **Reading back the archive.** After rebuilding `libunits.a` (205 MB at 1k legacy
+  units), the link's staleness check read it whole (70 ms in `read` alone, under
+  `strace`) and hashed it. Now yam records a hash derived from the archive's
+  command and its objects' hashes, with the archive's new stat; see
+  [build.md](build.md#staleness--decided-24). The archive grows with the project,
+  so a faster hash wouldn't have kept up.
+
+Each change was built alone and together, and every binary was timed on its own
+copy of each 1k-unit project (built once first, at paths of the same length), in
+one `hyperfine -N` invocation per row (`-w 5 -r 40` for `leaf-impl`, `-w 10 -r 50`
+for `noop`). Medians of three rounds, taken when the 1-minute load was below 2:
+
+| 1k units, wall (user + sys) | musl | glibc |
+|---|---|---|
+| legacy `leaf-impl`, `main` | 756 ms (521 + 236) | 752 ms (511 + 238) |
+| scan skip alone | 705 ms (473 + 230) | 693 ms (464 + 227) |
+| derived archive hash alone | 617 ms (452 + 164) | 614 ms (447 + 165) |
+| both | **582 ms** (427 + 153) | **572 ms** (420 + 151) |
+| `cmake --build` | 603 ms (442 + 159) | |
+| modules `leaf-impl`, `main` | 534 ms (296 + 236) | 552 ms (306 + 245) |
+| both | **413 ms** (249 + 164) | **425 ms** (257 + 171) |
+| `cmake --build` | 838 ms (588 + 247) | |
+
+- **Legacy `leaf-impl` is level with `cmake --build`:** 21 ms ahead on musl and
+  31 ms on glibc, about one σ (20–30 ms), so not yet a clear win.
+- **The two changes roughly add up:** about 50 ms from the scan, about 140 ms from
+  the archive, and 174 ms together on musl.
+- **Modules gain from the archive alone,** since its files are still scanned: they
+  now take half of CMake's time.
+- **The system time** that yam spent over CMake (236 against 159 ms) was the
+  archive read.
+
+No-op builds, the same binaries and rounds:
+
+| No-op, 1k units | musl, `main` | musl, after | glibc, `main` | glibc, after | `ninja` alone |
+|---|---|---|---|---|---|
+| legacy | 11.8 ms | 8.8 ms | 12.8 ms | 8.5 ms | 22.6 ms |
+| modules | 11.5 ms | 11.6 ms | 10.7 ms | 10.6 ms | 52.2 ms |
+
+- **Legacy no-ops are 3–4 ms faster:** they no longer look up a scan cache entry
+  per file. A separate run of three rounds with the scan skip alone measured the
+  same (11.5 → 8.6 ms on musl, 11.1 → 8.2 ms on glibc).
+- **Modules didn't move,** as expected: their scans are unchanged, and a no-op
+  rebuilds no archive.
+
+The heavy cells that looked close in the first pass, at 100 units, each tool on its
+own copy, median of three rounds (`-w 2 -r 10` and `-w 1 -r 8`), static musl:
+
+| 100 units | yam | `cmake --build` |
+|---|---|---|
+| modules `mid-iface` | 2.18 s ± 0.31 | 2.46 s ± 0.08 |
+| legacy `root-iface` | 8.45 s ± 0.90 | 8.91 s ± 0.16 |
+
+Both are ahead, but yam's spread is several times CMake's. The first pass's
+`mid-iface` gap (3.08 against 2.65 s) came from timing on a busy machine, and its
+`root-iface` gap (12.75 s ± 1.66) is within that spread. Why yam's heavy builds
+vary more isn't measured yet.
+
+- **Every scenario rebuilds the same files as before:** `touch`, `leaf-impl`,
+  `leaf-iface`, `impl-1pct`, `mid-iface` and `add-unit` ran the same number of
+  compiles, archives and links with the old and new binaries, both C libraries and
+  both styles, at 100 units, and the build after each ran nothing. The state
+  format doesn't change, so upgrading rebuilds nothing.
+- **Not measured:** sizes other than those above, and macOS and Windows. Both
+  changes are platform-neutral.
 
 ## Baseline: CMake + ninja
 

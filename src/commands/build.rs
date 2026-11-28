@@ -484,6 +484,9 @@ enum Finish {
         output: PathBuf,
         command: CommandHash,
         inputs: Vec<PathBuf>,
+        /// Whether the output's contents follow from its command and inputs, so
+        /// its hash can be derived rather than read (an archive).
+        derived: bool,
     },
 }
 
@@ -958,10 +961,15 @@ impl Builder<'_> {
                 output,
                 command,
                 inputs,
+                derived,
             } => {
-                let mut caches = self.caches.borrow_mut();
-                caches.state.outputs.record(&output, command, &inputs);
-                caches.state.outputs.invalidate(&output);
+                let outputs = &mut self.caches.borrow_mut().state.outputs;
+                if derived {
+                    outputs.record_derived(&output, command, &inputs);
+                } else {
+                    outputs.record(&output, command, &inputs);
+                    outputs.invalidate(&output);
+                }
                 Ok(false)
             }
         }
@@ -1042,7 +1050,7 @@ impl Builder<'_> {
     /// Every selected file's module dependencies and scan key, in order: from the
     /// scan cache when its contents, headers and flags are unchanged, otherwise from
     /// one `clang-scan-deps` run over the rest. A build where nothing changed starts
-    /// no scanner at all.
+    /// no scanner at all, and neither does any build of a project below C++20.
     fn scan(&self, selected: &[Selected<'_>], lib_target: Option<&Target>) -> Result<Vec<Scanned>> {
         let toolchain = self.toolchain;
         let tools = format!(
@@ -1053,6 +1061,9 @@ impl Builder<'_> {
             toolchain.cxx.version
         );
         let mut caches = self.caches.borrow_mut();
+        // Below C++20 a file can't declare or import a module, so there's nothing to
+        // scan for. Skipping the scan saves a `clang-scan-deps` start on every edit.
+        let scans_modules = self.std >= CppStd::Cpp20;
 
         let mut results: Vec<(Option<Deps>, FileKey, InternedPath, InternedPath)> = Vec::new();
         let mut misses = Vec::new();
@@ -1080,6 +1091,10 @@ impl Builder<'_> {
                 };
                 let output =
                     InternedPath::new(object_file(&obj_dir, file), &mut caches.state.outputs);
+                if !scans_modules {
+                    results.push((Some(Deps::default()), file_key, source, output));
+                    continue;
+                }
                 let key = caches.key(self.root, &file_key, output.id);
                 if let Some(deps) = caches.state.scan.get(key) {
                     results.push((Some(deps), file_key, source, output));
@@ -1441,6 +1456,7 @@ impl Builder<'_> {
                 output: archive,
                 command,
                 inputs: objects,
+                derived: true,
             },
         }))
     }
@@ -1529,6 +1545,7 @@ impl Builder<'_> {
                 output: executable,
                 command,
                 inputs,
+                derived: false,
             },
         }))
     }
@@ -1909,6 +1926,59 @@ mod tests {
         // And settles again.
         run(&build_args(&dir)).unwrap();
         assert_eq!(scanned(&dir), None);
+    }
+
+    #[test]
+    fn a_project_below_cxx20_is_never_scanned() {
+        if !have_toolchain() {
+            return;
+        }
+        let temp = tempdir().unwrap();
+        let dir = temp.path().join("old");
+        write(
+            &dir.join("Yam.toml"),
+            "[project]\nname = \"old\"\nstd = \"c++17\"\n",
+        );
+        write(
+            &dir.join("src/value.h"),
+            "inline int value() { return 1; }\n",
+        );
+        let main = "#include \"value.h\"\n#include <cstdio>\n\nint main() {\n    std::printf(\"%d\\n\", value());\n}\n";
+        write(&dir.join("src/main.cpp"), main);
+        run(&build_args(&dir)).unwrap();
+        assert_eq!(scanned(&dir), None);
+        assert_eq!(run_binary(&exe(&dir, "Debug", "old")), "1\n");
+
+        // An edit still rebuilds, without a scan.
+        write(
+            &dir.join("src/value.h"),
+            "inline int value() { return 2; }\n",
+        );
+        run(&build_args(&dir)).unwrap();
+        assert_eq!(scanned(&dir), None);
+        assert_eq!(run_binary(&exe(&dir, "Debug", "old")), "2\n");
+    }
+
+    #[test]
+    fn a_module_interface_below_cxx20_is_an_error() {
+        if !have_toolchain() {
+            return;
+        }
+        let temp = tempdir().unwrap();
+        let dir = temp.path().join("old");
+        write(
+            &dir.join("Yam.toml"),
+            "[project]\nname = \"old\"\nstd = \"c++17\"\n",
+        );
+        write(
+            &dir.join("src/lib.cppm"),
+            "export module old;\nexport int f() { return 1; }\n",
+        );
+        let err = run(&build_args(&dir)).unwrap_err();
+        assert!(
+            format!("{err:#}").contains("has no `export module <name>;` declaration"),
+            "{err:#}"
+        );
     }
 
     /// The modification time of every object, archive and executable a Debug build
