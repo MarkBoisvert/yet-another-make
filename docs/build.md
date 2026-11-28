@@ -115,6 +115,10 @@ process.
     thousand headers per file, and toolchain headers change only with the toolchain,
     whose path and version are already part of every key.
   - The record is part of the state file (#26), keyed by object file.
+  - Reading a depfile is linear in its length. A unit high in a 10k-unit legacy
+    graph lists up to about 1,800 headers, and the main thread reads each depfile
+    as its compile finishes, so a parser that checked each header against the ones
+    before it cost 19 s of a build there (#28).
 - **A native fast-path scanner is deferred** (#29). C++20 restricts module
   declarations at the top of a file enough that, when no `#if` or macros surround
   them, yam could read them directly. That is built only if #28 shows scanning still

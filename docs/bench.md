@@ -343,8 +343,9 @@ Each cell starts with a catch-up build (see [Method](#method)).
   `mid-iface` (+4.0%, 1.79σ, n=2) are the only cells in the grid beyond one σ.
   `leaf-iface` (+10.6%) and `add-unit` (+4.6%) are within the noise of CMake's
   ±0.8–1.0 s, and `root-iface` is +0.5%. These builds are dominated by the
-  compiles both tools run, so yam's extra seconds are per-step overhead at scale;
-  where it goes isn't profiled yet.
+  compiles both tools run, so yam's extra seconds are per-step overhead at scale.
+  A profile traced it to depfile parsing, fixed in `7a0764c`; see
+  [below](#depfile-parsing-and-the-legacy-10k-grid-yam-7a0764c-28).
 - **`cold` (not gated):** yam is level on legacy and 9–18% faster on modules
   (492 s against 597 s at 10k).
 - **Noise:** heavy cells at 1k+ have 2 runs and the 10k small-edit cells vary by up
@@ -453,6 +454,109 @@ Each cell starts with a catch-up build (see [Method](#method)).
 | `mid-iface` | — | 252.46 s ± 11.35 s (n=2) | 236.26 s ± 8.74 s (n=2) |
 | `root-iface` | — | 548.90 s ± 4.45 s (n=2) | 527.58 s ± 16.26 s (n=2) |
 | `add-unit` | — | 30.89 s ± 1.21 s (n=5) | 5.39 s ± 607 ms (n=5) |
+
+## Depfile parsing and the legacy 10k grid, yam 7a0764c (#28)
+
+**Profile.** A legacy 10k `impl-10pct` build (static musl `d834610`, `samply record
+--save-only --unstable-presymbolicate -r 4000`) showed the main thread busy for
+23.0 s of a 125.6 s build. 19.1 s of that (83%) was `memcmp` under
+`depfile::parse`, which dropped duplicate headers by checking each one against every
+header before it. Units high in the graph list up to about 1,800 headers, as long
+absolute paths with a shared prefix. The main thread reads each depfile as its
+compile finishes, so that time delayed the next job. Now it uses a hash set, with
+the same output in the same order. A second profile of the same build had the main
+thread at 2.5 s (one profiled run each, not a timing).
+
+**Small builds don't move.** Each binary on its own 1k-unit legacy copy, one
+`hyperfine -N` invocation per row (`-w 5 -r 40` for `leaf-impl`, `-w 10 -r 50` for
+`noop`), medians of three idle rounds:
+
+| 1k legacy, wall (user + sys) | musl `d834610` | musl `7a0764c` | glibc `d834610` | glibc `7a0764c` | ninja / `cmake --build` |
+|---|---|---|---|---|---|
+| `noop` | 8.6 ms (5.3 + 3.5) | 8.7 ms (5.2 + 4.2) | 8.3 ms (4.4 + 4.3) | 8.3 ms (4.4 + 4.1) | 22.5 ms (ninja) |
+| `leaf-impl` | 568 ms (411 + 155) | 569 ms (410 + 156) | 561 ms (411 + 149) | 575 ms (418 + 154) | 594 ms (`cmake --build`) |
+
+Every difference is within one σ (10–20 ms on `leaf-impl`, 0.3 ms on `noop`).
+
+**The legacy grid again,** `bench run --yam` with static musl `7a0764c` and CMake
+in the same session, every legacy scenario and size (tables below):
+- **10k `impl-10pct` now passes:** 109.2 s ± 5.2 against 114.0 s ± 6.1
+  (was 114.3 s against 108.9 s).
+- **10k `mid-iface` ties:** 465.4 s ± 22.5 against 463.6 s ± 6.1, +0.4% (was
+  +4.0%, 1.79σ).
+- **10k `leaf-impl` swings by a second either way** (4.81 s ± 1.06 against
+  3.80 s ± 0.72 here, 3.91 s against 4.53 s in the `d834610` grid). Three more
+  idle rounds of `-w 3 -r 20`, yam and `cmake --build` in one invocation each on
+  the grid's copy, medians:
+
+  | 10k legacy | yam | `cmake --build` |
+  |---|---|---|
+  | `leaf-impl` | 3.60 s ± 0.25 (1.81 + 1.80) | 3.78 s ± 0.38 (1.85 + 1.65) |
+  | `leaf-iface` | 4.29 s ± 0.20 (4.25 + 2.22) | 4.49 s ± 0.47 (4.42 + 2.16) |
+
+  Both are ahead, but within one σ. yam's system time on `leaf-impl` is 150 ms over
+  CMake's; where it goes isn't measured.
+- **Every other legacy cell passes or ties,** at most +2.4% (100 `root-iface`,
+  within 1.5σ).
+- **Not measured:** modules with `7a0764c` (their depfiles list few headers, since
+  they import modules instead), and macOS and Windows. The change is
+  platform-neutral.
+- **Raw data:**
+  [`bench/results/2026-11-28-i7-1260P-legacy-7a0764c.json`](../bench/results/2026-11-28-i7-1260P-legacy-7a0764c.json).
+
+| | |
+|---|---|
+| clang++ | /home/linuxbrew/.linuxbrew/bin/clang++ (23.1.6) |
+| cmake | cmake version 4.5.0 |
+| cores | 12 |
+| cpu | 12th Gen Intel(R) Core(TM) i7-1260P |
+| hyperfine | hyperfine 1.18.0 |
+| jobs | 12 |
+| memory | 11 GiB |
+| ninja | 1.13.2 |
+| os | Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 |
+
+#### legacy — 100 units
+
+| Scenario | ninja | cmake --build | yam build |
+|---|---|---|---|
+| `noop` | 4.2 ms ± 0.2 ms (n=5) | 9.3 ms ± 0.3 ms (n=5) | 2.1 ms ± 0.1 ms (n=5) |
+| `touch` | 10.09 s ± 60 ms (n=5) | — | 2.9 ms ± 0.2 ms (n=5) |
+| `leaf-impl` | — | 374 ms ± 8.4 ms (n=5) | 355 ms ± 14 ms (n=5) |
+| `leaf-iface` | — | 400 ms ± 12 ms (n=5) | 383 ms ± 11 ms (n=5) |
+| `impl-1pct` | — | 357 ms ± 3.1 ms (n=5) | 337 ms ± 5.2 ms (n=5) |
+| `impl-10pct` | — | 901 ms ± 14 ms (n=5) | 890 ms ± 21 ms (n=5) |
+| `mid-iface` | — | 4.48 s ± 108 ms (n=5) | 4.54 s ± 19 ms (n=5) |
+| `root-iface` | — | 9.72 s ± 60 ms (n=5) | 9.95 s ± 92 ms (n=5) |
+| `add-unit` | — | 427 ms ± 5.7 ms (n=5) | 396 ms ± 6.7 ms (n=5) |
+
+#### legacy — 1000 units
+
+| Scenario | ninja | cmake --build | yam build |
+|---|---|---|---|
+| `noop` | 23 ms ± 2.2 ms (n=5) | 28 ms ± 0.3 ms (n=5) | 9.2 ms ± 0.2 ms (n=5) |
+| `touch` | 95.62 s ± 911 ms (n=2) | — | 18 ms ± 0.6 ms (n=2) |
+| `leaf-impl` | — | 606 ms ± 6.8 ms (n=5) | 594 ms ± 24 ms (n=5) |
+| `leaf-iface` | — | 705 ms ± 39 ms (n=5) | 667 ms ± 29 ms (n=5) |
+| `impl-1pct` | — | 1.28 s ± 36 ms (n=5) | 1.23 s ± 38 ms (n=5) |
+| `impl-10pct` | — | 10.00 s ± 361 ms (n=5) | 9.71 s ± 145 ms (n=5) |
+| `mid-iface` | — | 49.67 s ± 569 ms (n=2) | 49.58 s ± 34 ms (n=2) |
+| `root-iface` | — | 96.46 s ± 2.67 s (n=2) | 96.36 s ± 762 ms (n=2) |
+| `add-unit` | — | 700 ms ± 8.0 ms (n=5) | 626 ms ± 6.6 ms (n=5) |
+
+#### legacy — 10000 units
+
+| Scenario | ninja | cmake --build | yam build |
+|---|---|---|---|
+| `noop` | 365 ms ± 32 ms (n=5) | 384 ms ± 52 ms (n=5) | 139 ms ± 3.1 ms (n=5) |
+| `touch` | 1039.76 s ± 10.48 s (n=2) | — | 363 ms ± 66 ms (n=2) |
+| `leaf-impl` | — | 3.80 s ± 718 ms (n=5) | 4.81 s ± 1.06 s (n=5) |
+| `leaf-iface` | — | 5.14 s ± 1.77 s (n=5) | 4.92 s ± 696 ms (n=5) |
+| `impl-1pct` | — | 16.22 s ± 2.06 s (n=5) | 15.67 s ± 751 ms (n=5) |
+| `impl-10pct` | — | 114.04 s ± 6.11 s (n=5) | 109.23 s ± 5.16 s (n=5) |
+| `mid-iface` | — | 463.57 s ± 6.11 s (n=2) | 465.44 s ± 22.47 s (n=2) |
+| `root-iface` | — | 1090.21 s ± 5.38 s (n=2) | 1080.60 s ± 36.83 s (n=2) |
+| `add-unit` | — | 5.76 s ± 1.20 s (n=5) | 4.80 s ± 1.12 s (n=5) |
 
 ## Baseline: CMake + ninja
 
