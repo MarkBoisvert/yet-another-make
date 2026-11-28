@@ -5,6 +5,11 @@
 * **Linux**: Native System Packages (RPM, DEB), Canonical Snap, and Local User Space ($HOME/.yam/).
 * **Windows**: Flat Application Directory (C:\Program Files\YAM\ or %LOCALAPPDATA%\YAM\).
 * **macOS**: Apple Disk Image (.dmg) and Homebrew archive payload.
+* **All platforms, bare binary**: crates.io (`cargo install` builds from source;
+  `cargo binstall` downloads a prebuilt binary) and the archives attached to each
+  GitHub Release. These install `yam` alone, with no bundled toolchain or targets;
+  see [Bare-Binary Installs](#2-bare-binary-installs-cratesio-and-release-archives).
+  They're the only channels published so far (since 0.0.2).
 
 ## Target Layout Structures by Operating System
 
@@ -194,12 +199,62 @@ To seamlessly bridge the architectural gaps between pre-bundled core configurati
 
   * On *Linux/macOS*: Compute path relative to yam's active binary folder at ../lib/yam/<target-triple> (targets) or ../libexec/yam (toolchain — the bundled default).
   * On *Windows*: Compute path relative to yam.exe's active binary folder at .\targets\<target-triple> (targets) or the flat root itself (toolchain — the bundled default).
-  * This guarantees that the default target and toolchain map instantly out of the box regardless of deployment type.
+  * This guarantees that the default target and toolchain map instantly out of the box for every channel that bundles them. A bare-binary install bundles nothing, so this tier finds nothing there; see below.
 
-### 2. Snap Packaging Restrictions
+### 2. Bare-Binary Installs: crates.io and Release Archives
+
+`cargo install yet-another-make` and `cargo binstall yet-another-make` put `yam` in
+Cargo's bin directory (`~/.cargo/bin/`, or `%USERPROFILE%\.cargo\bin\` on
+Windows), and a GitHub Release archive holds only `yam` plus its README and
+licenses. None of them can carry the toolchain or target trees: crates.io limits a
+crate's size, and `cargo install` only places binaries. So a bare-binary install
+has no system tree, and the two-tier rule behaves like this:
+
+1. **Tier 1, user space, works as usual.** `$HOME/.yam/` (Linux, macOS) or
+   `%LOCALAPPDATA%\YAM\` (Windows) holds the toolchains and targets, with the same
+   layout as the User Extension Layout Trees above.
+2. **Tier 2, relative to the binary, finds nothing.** From `~/.cargo/bin/yam` it
+   looks at `~/.cargo/libexec/yam/` and `~/.cargo/lib/yam/<target-triple>/`, which
+   Cargo never creates. On Windows the flat root is Cargo's bin directory itself,
+   which holds Cargo's and rustup's own executables, not Clang. Not finding anything
+   there isn't an error; resolution simply moves on.
+
+**The default toolchain and the host's target are installed into user space on
+first use, instead of being bundled.** When a build needs a toolchain or target that
+neither tier has:
+* **Toolchain:** `yam` fetches the release's default toolchain version into
+  `$HOME/.yam/toolchain/<version>/` (or `%LOCALAPPDATA%\YAM\toolchain\<version>\`),
+  the same way `yam toolchain install <version>` does, and prints a status line
+  saying so. Later builds find it in tier 1. Which version a `yam` release pins as
+  its default is the versioning question still open in
+  [toolchains.md](toolchains.md).
+* **Host target:** its `libcxx/` archives are built locally on first use and cached
+  under `$HOME/.yam/targets/<target-triple>/` (or the `%LOCALAPPDATA%` equivalent),
+  exactly like any triplet that isn't bundled (toolchains.md's "Target resolution
+  (v1)"). The first build pays that cost once (~20-30s); later builds don't.
+* **Offline:** if the toolchain can't be fetched, the build fails with an `error:`
+  naming the version it needs and a `help:` to run `yam toolchain install` once a
+  network is available. Whether `YAM_CXX` stays as an explicit escape hatch to a
+  system Clang is decided with #30 and #32.
+
+This also answers toolchains.md's bootstrap question for these channels: `yam` is
+already installed, so it fetches its own first toolchain. The question stays open
+for the bundled channels.
+
+**Upgrading and removing.** `cargo install` (or `cargo binstall`) replaces only the
+binary. Toolchains and targets in user space are kept across `yam` upgrades. If the
+new release pins a different default toolchain, it's fetched on the next build that
+needs it. `cargo uninstall yet-another-make` removes only the binary as well, so
+removing `$HOME/.yam/` (or `%LOCALAPPDATA%\YAM\`) is a separate, manual step.
+
+**Until M3 (#30, #32).** `yam` doesn't install toolchains yet. Every channel uses the
+system Clang found through `YAM_CXX` or `PATH`, as the README's Requirements section
+describes.
+
+### 3. Snap Packaging Restrictions
 
 When packaging for Canonical Snap channels, the snap must use **classic confinement** — the toolchain compiles and links to arbitrary user-chosen output paths outside the snap sandbox, which strict confinement's filesystem isolation would break. Paths under lib/ and libexec/ must still enforce strict confinement rules for the snap's own read-only assets. Fallbacks should read dynamically from the $SNAP and $SNAP_USER_DATA environment variables to cleanly map read-only system assets vs. writable cross-compilation target folder targets. 
 
-### 3. Automated Orchestration
+### 4. Automated Orchestration
 
-Packaging is driven by the GitHub Actions release workflow on a `v*` tag (see the roadmap's #8). That workflow builds the `yam` binaries (static musl on Linux) and produces the release archives. The native packages described above (RPM, DEB, Snap, .dmg and the Homebrew payload, and the Windows flat layout) are assembled from those binaries in the same workflow. The bundled default toolchain and target trees are not built here: they are pulled from the `yam-toolchain` OCI artifacts described in [toolchains.md](toolchains.md).
+Packaging is driven by the GitHub Actions release workflow on a `v*` tag (`.github/workflows/release.yml`, #8). That workflow builds the `yam` binaries (static musl on Linux), attaches the bare-binary archives to the GitHub Release, and publishes the crate to crates.io. The native packages described above (RPM, DEB, Snap, .dmg and the Homebrew payload, and the Windows flat layout) are assembled from those binaries in the same workflow. The bundled default toolchain and target trees are not built here: they are pulled from the `yam-toolchain` OCI artifacts described in [toolchains.md](toolchains.md).
