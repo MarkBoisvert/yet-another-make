@@ -411,8 +411,8 @@ Acceptance criteria quote the C++ prototype's behavior, which becomes the first 
 
 30. **`yam toolchain install <version>` / `yam toolchain update`** (toolchain)
     - The versioning/tagging scheme is decided (`docs/toolchains.md`, "Versioning and
-      tagging"). Still `blocked` on published artifacts: there's no `yam-toolchain`
-      repository yet.
+      tagging"). Still `blocked` on published artifacts: the
+      `yet-another-make/toolchains` repository doesn't exist yet.
     - With no `<version>`, `yam toolchain install` installs the release's default
       toolchain. A build with no toolchain recommends that command (#9,
       `docs/release.md`).
