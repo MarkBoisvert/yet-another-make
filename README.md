@@ -51,6 +51,13 @@ YAM's goal is to collapse that stack:
 
 Dependencies (`[dependencies]` in `Yam.toml`) are parsed but not built yet.
 
+## Extending yam
+
+Like Cargo and Git, `yam <verb>` runs a program named `yam-<verb>` from `PATH`
+when `<verb>` isn't a built-in command, passing it the remaining arguments
+unchanged. The program gets the path of the `yam` that ran it in the `YAM`
+environment variable. Built-in commands always take precedence.
+
 ## Requirements
 
 `yam` uses the Clang on your system until it can install its own toolchain:

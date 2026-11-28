@@ -866,6 +866,7 @@ dependencies = [
  "serde",
  "serde_ignored",
  "serde_json",
+ "strsim",
  "tempfile",
  "thiserror",
  "toml",
