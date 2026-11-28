@@ -39,14 +39,14 @@ question) ships as **lightweight skeleton only** — headers, `crt/`, and
 ABI-stub link data, cheap enough to bundle broadly. Compiling a program
 against one of those triplets works immediately for the compile step; the
 `libcxx/lib/` archives get built locally, transparently, the first time
-they're actually needed (~20-30s — see `yam-toolchain/docs/targets.md`),
+they're actually needed (~20-30s — see `toolchains/docs/targets.md`),
 with no explicit "add" command in v1 — see toolchains.md's "Resolved
 decisions."
 
 **No triplet ever ships with precompiled `std.pcm`/`std.compat.pcm`,
 including the host's own.** Those compile locally as an ordinary build
 artifact inside each project's own build directory (~2s, negligible — see
-`yam-toolchain/docs/targets.md`'s "Measured build costs" and "Implication"
+`toolchains/docs/targets.md`'s "Measured build costs" and "Implication"
 for why caching them isn't just unnecessary but actively counterproductive
 given how flag-sensitive a `.pcm`'s module interface format is). Within a
 build directory, `std.pcm` is staleness-tracked like any object file and
@@ -120,7 +120,7 @@ $HOME/
 ```
 
 `yam toolchain install <version>` / `yam toolchain update` fetches a
-`yam-toolchain` OCI artifact for the current host platform (see
+toolchain artifact (`ghcr.io/yet-another-make/toolchains`) for the current host platform (see
 [toolchains.md](toolchains.md)) into this directory. Switching the active
 toolchain version invalidates any already-cached target `libcxx/lib/`
 archives (`libc++.a`/`libc++abi.a`/`libunwind.a`) built against the old
@@ -139,7 +139,7 @@ macOS is not a true FHS platform, so the "root" from the table above is reached 
 
 * **Homebrew**: The formula stages files into a version-scoped Cellar directory (`/usr/local/Cellar/yam/<version>/` on Intel, `/opt/homebrew/Cellar/yam/<version>/` on Apple Silicon), and Homebrew symlinks that payload's `bin/`, `libexec/`, and `lib/` into the corresponding Homebrew prefix — equivalent to the Linux **Manual Admin Install** root (`/usr/local`).
 * **.dmg**: The disk image mounts a payload with the same `bin/`, `libexec/yam/`, and `lib/yam/` tree, installed by the user to their prefix of choice (defaulting to `/usr/local`) or to `$HOME/.yam/` for an isolated install, matching the Linux **Isolated User Install** case.
-* **Code signing & notarization**: Both the `yam` binary and the bundled `clang`/`lld`/`lldb` executables inside the `.dmg` must be signed with a Developer ID and notarized before distribution, or Gatekeeper will block first launch. This is a separate signing operation from `yam-toolchain`'s own signing of its published toolchain artifacts (see `yam-toolchain/docs/ci.md`) — `yam`'s release process re-signs the final bundle it assembles, it doesn't rely on the toolchain artifact's signature propagating through.
+* **Code signing & notarization**: Both the `yam` binary and the bundled `clang`/`lld`/`lldb` executables inside the `.dmg` must be signed with a Developer ID and notarized before distribution, or Gatekeeper will block first launch. This is a separate signing operation from the `toolchains` repo's own signing of its published toolchain artifacts (see `toolchains/docs/ci.md`) — `yam`'s release process re-signs the final bundle it assembles, it doesn't rely on the toolchain artifact's signature propagating through.
 
 User-added targets and toolchain versions on macOS follow the identical `$HOME/.yam/targets/<target-triple>/` and `$HOME/.yam/toolchain/<version>/` layout described in the Linux User Extension Layout Tree above.
 
@@ -268,4 +268,4 @@ When packaging for Canonical Snap channels, the snap must use **classic confinem
 
 ### 4. Automated Orchestration
 
-Packaging is driven by the GitHub Actions release workflow on a `v*` tag (`.github/workflows/release.yml`, #8). That workflow builds the `yam` binaries (static musl on Linux), attaches the bare-binary archives to the GitHub Release, and publishes the crate to crates.io. The native packages described above (RPM, DEB, Snap, .dmg and the Homebrew payload, and the Windows flat layout) are assembled from those binaries in the same workflow. The bundled default toolchain and target trees are not built here: they are pulled from the `yam-toolchain` OCI artifacts described in [toolchains.md](toolchains.md).
+Packaging is driven by the GitHub Actions release workflow on a `v*` tag (`.github/workflows/release.yml`, #8). That workflow builds the `yam` binaries (static musl on Linux), attaches the bare-binary archives to the GitHub Release, and publishes the crate to crates.io. The native packages described above (RPM, DEB, Snap, .dmg and the Homebrew payload, and the Windows flat layout) are assembled from those binaries in the same workflow. The bundled default toolchain and target trees are not built here: they are pulled from the `toolchains` repo's OCI artifacts, described in [toolchains.md](toolchains.md).

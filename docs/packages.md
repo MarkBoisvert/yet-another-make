@@ -20,7 +20,7 @@ manage `yam` packages without `yam`-specific tooling.
 
 ## Relationship to toolchain/target artifacts
 
-This same OCI-artifact-via-GHCR model is also how `yam-toolchain` publishes
+This same OCI-artifact-via-GHCR model is also how `toolchains` publishes
 host toolchain builds and target-triplet artifacts (sysroots, compiled
 `libc++` bundles — never `std.pcm`/`std.compat.pcm`, which are always
 built locally instead) — see [toolchains.md](toolchains.md). The
@@ -28,7 +28,7 @@ intent is one shared artifact-fetch code path in `yam` (pull, verify
 digest, unpack) reused across user packages, toolchain versions, and
 target artifacts, so the OCI schema decisions below (media type,
 naming/tagging, digest pinning) should stay consistent with whatever
-`yam-toolchain` needs rather than being designed twice.
+`toolchains` needs rather than being designed twice.
 
 ## Why OCI / ghcr instead of a custom index
 

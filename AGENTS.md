@@ -61,7 +61,7 @@ those pass.
   Discipline** below.
 * **Never link LLVM into `yam`.** Module dependencies come from batched
   `clang-scan-deps -format=p1689`, plus the persistent scan cache. `yam-iface` is a
-  separate tool built by `yam-toolchain`.
+  separate tool built in the `toolchains` repo.
 * **`std.pcm`/`std.compat.pcm`** are built into the build directory, one per distinct
   project standard that uses `import std`, and staleness-tracked like any object. They are never cached, shared, bundled, published
   or fetched outside it (`docs/toolchains.md`, `docs/build.md`).
@@ -166,7 +166,7 @@ The crate name `yet-another-make` uses Cargo's sense of "package"; that's unrela
   first, then relative to the binary).
 * `docs/packages.md`: the OCI/GHCR package model. Don't invent resolution or registry
   behavior that the doc still lists as open.
-* `docs/toolchains.md`: the `yam-toolchain` split, toolchain pinning, and libc++ per
+* `docs/toolchains.md`: the `toolchains` repo split, toolchain pinning, and libc++ per
   target triplet.
 * `docs/modules.md`: `yam-iface` interface extraction at publish time.
 

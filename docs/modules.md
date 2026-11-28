@@ -83,7 +83,7 @@ it's written.
   `std.cppm` still contains full bodies for template-heavy parts of the
   standard library while re-exporting ordinary functions (`std::terminate`,
   iostream operations, etc.) as declarations only, backed by `libc++.a`. See
-  "Measured build costs" in `../../yam-toolchain/docs/targets.md` for why
+  "Measured build costs" in `toolchains/docs/targets.md` for why
   that split already works at the scale of the standard library itself.
 
 ## `yam-iface`: a separate, toolchain-pinned tool, not embedded in `yam`
@@ -95,9 +95,9 @@ above using facts (is this a template, is this implicitly inline, is this a
 class member) the compiler has already computed. It is not a hand-rolled
 C++ parser.
 
-It is built and published by `yam-toolchain` alongside `clang`,
+It is built and published by `toolchains` alongside `clang`,
 `clang-tidy`, `clang-format`, `clang-scan-deps`, and `clangd` (see
-`../../yam-toolchain/docs/architecture.md`), and invoked externally by
+`toolchains/docs/architecture.md`), and invoked externally by
 `yam`, resolved from whichever toolchain version the current project is
 pinned to — **not** embedded in the `yam` binary itself, consistent with the
 project's standing decision not to link LLVM into `yam`. Two reasons this
@@ -120,16 +120,16 @@ doesn't change this — `clang-format` is the existing precedent for exactly
 this distinction: its output (reformatted source) is equally portable, yet
 it's still shipped and version-pinned per-toolchain, because its parsing
 behavior genuinely shifts between Clang releases. See
-`../../yam-toolchain/CLAUDE.md` and `../../yam-toolchain/docs/architecture.md`.
+`toolchains/AGENTS.md` and `toolchains/docs/architecture.md`.
 
 Embedding `yam-iface` in `yam` itself was rejected for the same reasons any
 other LLVM-linked capability was: it would freeze extraction at one LLVM
 snapshot (breaking per-project toolchain pinning via `yam toolchain
-install`/`update`), decouple it from `yam-toolchain`'s own release cadence,
+install`/`update`), decouple it from the `toolchains` repo's own release cadence,
 and bloat the `yam` binary for no measurable speed benefit — subprocess
 spawn cost is negligible next to actual compile times (milliseconds against
 the multi-second/tens-of-seconds costs already measured for `std.pcm` and
-`libcxx/` in `../../yam-toolchain/docs/targets.md`).
+`libcxx/` in `toolchains/docs/targets.md`).
 
 ## When extraction runs
 

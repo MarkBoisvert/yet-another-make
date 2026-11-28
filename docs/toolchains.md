@@ -5,17 +5,21 @@
 Building and packaging the Clang toolchain and target-triplet sysroots that
 `yam` bundles/downloads (see [release.md](release.md) for the on-disk layout
 they end up in) is split out of this repo into **one** dedicated repo,
-`yam-toolchain`, because it builds on a different cadence and process than
-`yam` itself.
+[`yet-another-make/toolchains`](https://github.com/yet-another-make/toolchains)
+(called `toolchains` below), because it builds on a different cadence and
+process than `yam` itself. It lives in the `yet-another-make` GitHub
+organization, which also owns the registry it publishes to.
 
-This used to be documented as a 3-repo split (`yam`, `yam-toolchain`,
-`yam-targets`). It's 2 repos now. Target-triplet sysroot/artifact production
-turned out to share the same underlying machinery `yam-toolchain` already
+This used to be documented as a 3-repo split (`yam`, a toolchain repo and a
+targets repo). It's 2 repos now. Target-triplet sysroot/artifact production
+turned out to share the same underlying machinery `toolchains` already
 needs for cross-compiling itself (see "Why target artifacts live in
-`yam-toolchain`" below) — there's no separate `yam-targets` repo, and no
-plan to create one.
+`toolchains`" below) — there's no separate targets repo, and no plan to
+create one. The repo was first planned as `yam-toolchain`; that name was
+dropped because, since #34, a `yam-<name>` reads as an external `yam`
+command.
 
-## What `yam-toolchain` builds
+## What `toolchains` builds
 
 * **Host toolchain**: `clang`, `clang++`, `lld`, `lldb`, `lldb-server`,
   `clangd`, `clang-format`, `clang-tidy`, `clang-scan-deps`, and the
@@ -28,9 +32,9 @@ plan to create one.
   [modules.md](modules.md).
 * **Target artifacts**: per target triplet (e.g. `x86_64-linux-glibc2.17`),
   a lightweight sysroot skeleton (headers, `crt/`, ABI-stub link data — see
-  `yam-toolchain/docs/targets.md`) plus a compiled `libcxx/` bundle
+  `toolchains/docs/targets.md`) plus a compiled `libcxx/` bundle
   (`libc++.a`, `libc++abi.a`, `libunwind.a`) built against a specific
-  pinned `yam-toolchain` version. One artifact per (toolchain version,
+  pinned toolchain version. One artifact per (toolchain version,
   target triple, build variant). **Never includes `std.pcm`/
   `std.compat.pcm`** — those are deliberately never precompiled, cached,
   or published anywhere; see "Resolved decisions" below.
@@ -41,7 +45,7 @@ registry described in [packages.md](packages.md) — one shared
 artifact-fetch code path in `yam`, reused across user packages, toolchain
 versions, and target artifacts.
 
-## Why target artifacts live in `yam-toolchain`
+## Why target artifacts live in `toolchains`
 
 Cross-compiling Clang/LLD/LLDB *for* a target platform that doesn't have
 hosted native CI runners (see "Platform tiers") requires a sysroot to
@@ -49,13 +53,13 @@ cross-compile against — the same sysroot skeleton `yam` needs to
 transparently build a target's `libcxx/` locally the first time a build
 references a triplet that isn't already cached (see "Resolved decisions"
 below — v1 has no explicit `yam target add` command). Rather than building
-that sysroot-production capability twice — once inside `yam-toolchain` to
+that sysroot-production capability twice — once inside `toolchains` to
 bootstrap its own cross-builds, once elsewhere to serve end users — it
 lives in one place, and both consumers pull from it.
 
 `yam` itself has no build-time dependency on producing sysroots or
 compiling `libc++` from source as part of its own repo — it only *consumes*
-`yam-toolchain`'s published artifacts (at its own release-build time, to
+the `toolchains` repo's published artifacts (at its own release-build time, to
 vendor a broad default skeleton set into the installer, and at runtime via
 `yam toolchain update`), plus it contains the CLI-level logic to build
 `libc++` locally, transparently, using an already-pinned toolchain the
@@ -64,13 +68,13 @@ isn't already present — no cached artifact or network access required.
 `std.pcm`/`std.compat.pcm` are a separate, unconditional case: `yam`
 always compiles those locally, into each project's own build directory, for
 every triplet, regardless of whether `libcxx/` came from the base install, a
-local build, or (later) an OCI fetch — see `yam-toolchain/docs/targets.md` for the full
+local build, or (later) an OCI fetch — see `toolchains/docs/targets.md` for the full
 design, measured build costs, and why.
 
 ## Platform tiers
 
-`yam-toolchain` does not attempt to match Zig's full ~23-platform release
-matrix (see `yam-toolchain/docs/platforms.md` for the complete tier
+The `toolchains` repo does not attempt to match Zig's full ~23-platform release
+matrix (see `toolchains/docs/platforms.md` for the complete tier
 breakdown and rationale). Summary:
 
 * **Tier 1** (native builds, hosted CI runners, full two-stage bootstrap if
@@ -78,15 +82,15 @@ breakdown and rationale). Summary:
   x86_64/aarch64.
 * **Tier 2** (cross-compiled on Tier-1 hosted runners + QEMU-tested, weaker
   validation confidence): Linux riscv64, evaluated case by case.
-* **Tier 3** (Zig covers these; `yam-toolchain` does not, absent concrete
+* **Tier 3** (Zig covers these; `toolchains` does not, absent concrete
   demand): the BSDs, s390x, loongarch64, 32-bit arm.
 
 ## Resolved decisions
 
-* **Build order**: `yam-toolchain`'s host toolchain build has no dependency
+* **Build order**: the `toolchains` repo's host toolchain build has no dependency
   on target artifacts. Target artifacts *do* depend on a specific published
   toolchain version (to compile `libc++` against it), so within
-  `yam-toolchain`'s own pipeline, toolchain builds land before the target
+  the `toolchains` repo's own pipeline, toolchain builds land before the target
   artifacts that reference them.
 * **Bootstrap strategy**: start with a **single-stage build** (compile once
   with the build environment's system/native compiler — no PGO, no LTO
@@ -95,11 +99,11 @@ breakdown and rationale). Summary:
   the shipped `clang` binary, not a correctness requirement, and it
   roughly doubles-to-triples build time/memory cost. Add it later as an
   opt-in once single-stage builds are running and the tradeoff can be
-  measured for real. See `yam-toolchain/docs/architecture.md`.
+  measured for real. See `toolchains/docs/architecture.md`.
 * **`std.pcm`/`std.compat.pcm` are never cached, bundled, or published,
   anywhere** — always compiled locally, as an ordinary build artifact in
   the project's build directory. Measured on real hardware at ~2s to compile from
-  scratch (see `yam-toolchain/docs/targets.md`), so there's no build-time
+  scratch (see `toolchains/docs/targets.md`), so there's no build-time
   incentive to cache it; separately, a `.pcm`'s module interface format is
   not stable across Clang versions *or* differing compile flags, so
   precompiling and distributing it centrally would be fragile in ways a
@@ -120,10 +124,10 @@ breakdown and rationale). Summary:
   build references a target triplet whose `libcxx/` (`libc++.a`/
   `libc++abi.a`/`libunwind.a`) isn't already present (bundled or previously
   built), `yam` builds it locally on first use via the currently-pinned
-  toolchain (~20-30s — see `yam-toolchain/docs/targets.md`) and caches it
+  toolchain (~20-30s — see `toolchains/docs/targets.md`) and caches it
   under `$HOME/.yam/targets/<triple>/` for subsequent builds, transparently
   as part of `yam build`. Fetching a precompiled target artifact from
-  `yam-toolchain`'s published OCI artifacts instead of building locally is
+  the `toolchains` repo's published OCI artifacts instead of building locally is
   a possible later optimization (it would slot into the same implicit
   resolution flow, not add a new command) — not required for v1, since the
   local-build cost is already small. `std.pcm`/`std.compat.pcm` are not
@@ -140,19 +144,19 @@ breakdown and rationale). Summary:
   logic in a single file (no manual `.cppm`/`.cpp` split); `yam` runs
   `yam-iface` once at `yam publish` time to mechanically derive a thin,
   declarations-only public interface plus a compiled `.a`/`.so` for
-  everything ordinary. `yam-iface` is built by `yam-toolchain` and resolved
+  everything ordinary. `yam-iface` is built by `toolchains` and resolved
   from the current project's pinned toolchain, same as every other
   Clang-derived tool — never embedded in `yam` itself. See
   [modules.md](modules.md) for the full design: extraction rules, why the
   tool is toolchain-pinned, when it runs, and the `yam iface` preview
   command.
 * **CI runner requirements**: resolved to "probably hosted runners
-  suffice," pending real measurement once `yam-toolchain`'s single-stage
-  pipeline exists — see `yam-toolchain/docs/ci.md`.
+  suffice," pending real measurement once the `toolchains` repo's single-stage
+  pipeline exists — see `toolchains/docs/ci.md`.
 
 ## Versioning and tagging — Decided (#30)
 
-How `yam-toolchain` versions and tags what it publishes, and how `yam` chooses
+How `toolchains` versions and tags what it publishes, and how `yam` chooses
 which toolchain a build uses. It unblocks #30 (`yam toolchain install` / `update`)
 and gives #32 its version rule. It covers toolchain and target artifacts only; the
 package registry's naming and versioning stay open in [packages.md](packages.md),
@@ -162,9 +166,9 @@ though they should reuse whatever this settles.
 
 * **Format: `<llvm-version>-<build>`**, for example `22.1.8-1`. `<llvm-version>` is
   the upstream LLVM release the toolchain is built from. `<build>` starts at 1 and
-  goes up whenever `yam-toolchain` publishes a new build of the same LLVM release
+  goes up whenever `toolchains` publishes a new build of the same LLVM release
   (a build-configuration change, a backported fix, a `yam-iface` fix). The same
-  string names the `yam-toolchain` git tag (`v22.1.8-1`), the OCI tag, and the
+  string names the `toolchains` git tag (`v22.1.8-1`), the OCI tag, and the
   user-space directory (`$HOME/.yam/toolchain/22.1.8-1/`).
 * **Not SemVer.** In SemVer, `-1` would mark a pre-release, ordered *before*
   `22.1.8`. `yam` instead orders versions numerically by (major, minor, patch,
@@ -175,20 +179,21 @@ though they should reuse whatever this settles.
 
 ### Registry layout
 
-* **Toolchains:** one repository, `ghcr.io/<owner>/yam-toolchain`, tagged by
+* **Toolchains:** one repository, `ghcr.io/yet-another-make/toolchains`, tagged by
   toolchain version. Each tag is an **OCI image index** with one manifest per
   host platform (Linux x86_64/aarch64, macOS x86_64/aarch64, Windows
   x86_64/aarch64, per "Platform tiers"), so one version means the same toolchain
   on every host. This matches packages, which are one image index per package
   (roadmap, M4).
 * **Targets:** one repository per target triplet,
-  `ghcr.io/<owner>/yam-target/<target-triple>`, tagged with the toolchain version
-  it was built with (`yam-target/x86_64-linux-glibc2.17:22.1.8-1`). The tag
+  `ghcr.io/yet-another-make/targets/<target-triple>`, tagged with the toolchain
+  version it was built with (`targets/x86_64-linux-glibc2.17:22.1.8-1`). The tag
   matches exactly, because a target's `libcxx/` is only valid for the toolchain
   that compiled it (see [release.md](release.md)'s note on invalidation). How
   build variants are named waits for the first variant beyond the default.
-* `<owner>` is the GitHub organization or user that hosts `yam-toolchain`. A
-  `yam` release has the registry base compiled in.
+* Both live under the `yet-another-make` organization, which owns the
+  `toolchains` repo. A `yam` release has the registry base
+  (`ghcr.io/yet-another-make`) compiled in.
 
 ### What a `yam` release pins
 
