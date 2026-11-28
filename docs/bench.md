@@ -558,6 +558,35 @@ in the same session, every legacy scenario and size (tables below):
 | `root-iface` | — | 1090.21 s ± 5.38 s (n=2) | 1080.60 s ± 36.83 s (n=2) |
 | `add-unit` | — | 5.76 s ± 1.20 s (n=5) | 4.80 s ± 1.12 s (n=5) |
 
+## Scan cost (#29)
+
+#29 would add a native scanner for module preambles, built only if #28 showed that
+scanning matters. To find the most it could save, the `clang-scan-deps` command yam
+runs for a modules `leaf-impl` build at 1k units (found with `strace -f -e
+trace=execve`) was timed alone, with compilation databases of 1, 10, 100 and 1,000
+of that project's units (`hyperfine -N -w 5 -r 40`, all four in one invocation),
+medians of three idle rounds:
+
+| Files in one scan | Wall | User + sys |
+|---|---|---|
+| 1 | 12.0 ms ± 0.6 | 7.9 + 3.9 ms |
+| 10 | 17.3 ms ± 0.7 | 23.9 + 27.2 ms |
+| 100 | 33.2 ms ± 0.8 | 159.1 + 54.4 ms |
+| 1,000 | 184.6 ms ± 5.4 | 1,602 + 247 ms |
+
+- **A scan is a small share of every edit build:** 12 ms of 413 ms for 1k
+  `leaf-impl` (2.9%, the smallest modules edit build; see
+  [above](#edit-builds-against-cmake---build-28)), about 0.3% of 10k `leaf-impl`
+  (3.87 s), and 185 ms for 1,000 files against 37.9 s for 10k `impl-10pct` (0.5%).
+- **It grows slowly with the batch,** because `clang-scan-deps` scans in parallel:
+  1,000 files take 15× one file's wall time. A no-op or `touch` doesn't scan at
+  all; the scan cache answers.
+- **So #29 is closed without a scanner.** It would save at most these times, at the
+  cost of a second implementation of module dependencies kept in step with
+  `clang-scan-deps`.
+- **Not measured:** glibc and musl don't apply (this is `clang-scan-deps` alone),
+  nor do macOS and Windows, where process start costs differ.
+
 ## Baseline: CMake + ninja
 
 Measured on 2026-10-11 with `bench run` defaults. yam's column fills in from #20 on.
