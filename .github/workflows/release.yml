@@ -1,0 +1,146 @@
+name: Release
+
+# A `v*` tag builds the release binaries, attaches them to a GitHub Release,
+# publishes the crate to crates.io through Trusted Publishing, and then checks that
+# `cargo binstall` installs the static musl binary. A pull request that touches this
+# file runs only the build and its checks, so the matrix is tested before a tag.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/release.yml", ".cargo/config.toml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: build (${{ matrix.target }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: x86_64-unknown-linux-musl, os: ubuntu-latest }
+          - { target: aarch64-unknown-linux-musl, os: ubuntu-24.04-arm }
+          - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      # libgit2-sys and mimalloc compile C, so a musl build needs musl's C compiler.
+      # Each Linux target builds on a runner of its own architecture, so no cross
+      # toolchain is needed.
+      - name: Install musl tools
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: Check the tag matches the crate version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "yet-another-make") | .version')"
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME doesn't match Cargo.toml version $version"
+            exit 1
+          fi
+      - run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Check the binary
+        shell: bash
+        run: |
+          bin="target/${{ matrix.target }}/release/yam"
+          [ "$RUNNER_OS" = Windows ] && bin="$bin.exe"
+          version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "yet-another-make") | .version')"
+          "$bin" --version
+          [ "$("$bin" --version)" = "yam $version" ]
+          # mimalloc prints its statistics at exit only when it's the allocator.
+          MIMALLOC_SHOW_STATS=1 "$bin" --version 2>&1 | grep -Eq '^ +pages +:'
+          if [ "$RUNNER_OS" = Linux ]; then
+            file "$bin"
+            file "$bin" | grep -Eq 'static-pie linked|statically linked'
+          fi
+      - name: Package
+        shell: bash
+        run: |
+          name="yam-${{ matrix.target }}"
+          mkdir "$name"
+          cp README.md LICENSE-MIT LICENSE-APACHE "$name/"
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "target/${{ matrix.target }}/release/yam.exe" "$name/"
+            7z a "$name.zip" "$name" > /dev/null
+          else
+            cp "target/${{ matrix.target }}/release/yam" "$name/"
+            tar czf "$name.tar.gz" "$name"
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: yam-${{ matrix.target }}
+          path: yam-${{ matrix.target }}.*
+
+  release:
+    name: GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd dist
+          sha256sum yam-* > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" --generate-notes yam-* SHA256SUMS
+
+  publish:
+    name: crates.io
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      # Trusted Publishing: crates.io trusts this repository's release.yml, so the
+      # job gets a short-lived token from GitHub OIDC instead of a stored secret.
+      - uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - run: cargo publish --locked
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+
+  binstall:
+    name: cargo binstall on glibc
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: publish
+    runs-on: ubuntu-latest
+    steps:
+      - name: Install cargo-binstall
+        run: curl -L --proto '=https' --tlsv1.2 -sSf https://raw.githubusercontent.com/cargo-bins/cargo-binstall/main/install-from-binstall-release.sh | bash
+      # There's no gnu artifact, so on this glibc runner binstall must fall back to
+      # the musl one. Compiling from source is disabled, so a fallback that didn't
+      # happen fails here instead of passing with a local build.
+      - name: Install yam
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          for attempt in 1 2 3 4 5; do
+            cargo binstall -y --disable-strategies compile "yet-another-make@$version" && break
+            echo "crates.io may not have indexed $version yet; retrying"
+            sleep 30
+          done
+          bin="$(command -v yam)"
+          file "$bin"
+          file "$bin" | grep -Eq 'static-pie linked|statically linked'
+          [ "$(yam --version)" = "yam $version" ]
