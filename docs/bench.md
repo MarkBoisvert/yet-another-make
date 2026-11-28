@@ -323,6 +323,137 @@ vary more isn't measured yet.
 - **Not measured:** sizes other than those above, and macOS and Windows. Both
   changes are platform-neutral.
 
+## Full grid, yam d834610 (#28)
+
+Measured on 2026-11-27/28 with `bench run --yam`, static musl yam built from
+`d834610`, every scenario × style × size, all three tools in one session on the
+same laptop as the baseline (clang 23.1.6 and CMake 4.5.0 now, so the
+[baseline](#baseline-cmake--ninja) numbers below aren't comparable cell for cell).
+Each cell starts with a catch-up build (see [Method](#method)).
+
+**The gates:**
+- **`noop` and `touch` against `ninja` alone: passed everywhere,** by 2–6× on no-op
+  (154 ms against 440 ms at legacy 10k; 196 ms against 1.15 s at modules 10k), and
+  by 1,000× or more on `touch`, which rebuilds nothing.
+- **Edit scenarios against `cmake --build`:** modules pass everywhere except 100
+  `root-iface` (+3.8%, 0.67σ), often by a wide margin: at 10k, `leaf-impl` takes
+  3.87 s against 21.67 s and `add-unit` 5.39 s against 30.89 s. Legacy passes or
+  ties at 100 and 1k, every gap there within one σ (at most +1.5%).
+- **Not yet passed: legacy at 10k.** `impl-10pct` (+4.9%, 1.24σ, n=5) and
+  `mid-iface` (+4.0%, 1.79σ, n=2) are the only cells in the grid beyond one σ.
+  `leaf-iface` (+10.6%) and `add-unit` (+4.6%) are within the noise of CMake's
+  ±0.8–1.0 s, and `root-iface` is +0.5%. These builds are dominated by the
+  compiles both tools run, so yam's extra seconds are per-step overhead at scale;
+  where it goes isn't profiled yet.
+- **`cold` (not gated):** yam is level on legacy and 9–18% faster on modules
+  (492 s against 597 s at 10k).
+- **Noise:** heavy cells at 1k+ have 2 runs and the 10k small-edit cells vary by up
+  to ±1.5 s, so a cell within one σ is a tie, not a result either way.
+- **Raw data:**
+  [`bench/results/2026-11-28-i7-1260P.json`](../bench/results/2026-11-28-i7-1260P.json).
+
+| | |
+|---|---|
+| clang++ | /home/linuxbrew/.linuxbrew/bin/clang++ (23.1.6) |
+| cmake | cmake version 4.5.0 |
+| cores | 12 |
+| cpu | 12th Gen Intel(R) Core(TM) i7-1260P |
+| hyperfine | hyperfine 1.18.0 |
+| jobs | 12 |
+| memory | 11 GiB |
+| ninja | 1.13.2 |
+| os | Linux 6.18.58.1-microsoft-standard-WSL2 x86_64 |
+
+#### legacy — 100 units
+
+| Scenario | ninja | cmake --build | yam build |
+|---|---|---|---|
+| `cold` | — | 9.57 s ± 102 ms (n=5) | 9.29 s ± 435 ms (n=5) |
+| `noop` | 4.1 ms ± 0.2 ms (n=5) | 8.8 ms ± 0.1 ms (n=5) | 1.9 ms ± 0.2 ms (n=5) |
+| `touch` | 8.61 s ± 34 ms (n=5) | — | 2.6 ms ± 0.1 ms (n=5) |
+| `leaf-impl` | — | 423 ms ± 39 ms (n=5) | 346 ms ± 3.3 ms (n=5) |
+| `leaf-iface` | — | 393 ms ± 2.0 ms (n=5) | 395 ms ± 33 ms (n=5) |
+| `impl-1pct` | — | 351 ms ± 5.0 ms (n=5) | 342 ms ± 20 ms (n=5) |
+| `impl-10pct` | — | 944 ms ± 17 ms (n=5) | 943 ms ± 22 ms (n=5) |
+| `mid-iface` | — | 4.67 s ± 78 ms (n=5) | 4.68 s ± 87 ms (n=5) |
+| `root-iface` | — | 9.26 s ± 280 ms (n=5) | 9.39 s ± 227 ms (n=5) |
+| `add-unit` | — | 423 ms ± 9.7 ms (n=5) | 390 ms ± 12 ms (n=5) |
+
+#### legacy — 1000 units
+
+| Scenario | ninja | cmake --build | yam build |
+|---|---|---|---|
+| `cold` | — | 97.47 s ± 252 ms (n=2) | 97.60 s ± 132 ms (n=2) |
+| `noop` | 26 ms ± 0.4 ms (n=5) | 38 ms ± 4.3 ms (n=5) | 10.0 ms ± 0.1 ms (n=5) |
+| `touch` | 99.77 s ± 516 ms (n=2) | — | 17 ms ± 0.4 ms (n=2) |
+| `leaf-impl` | — | 618 ms ± 15 ms (n=5) | 603 ms ± 29 ms (n=5) |
+| `leaf-iface` | — | 670 ms ± 7.4 ms (n=5) | 649 ms ± 7.0 ms (n=5) |
+| `impl-1pct` | — | 1.26 s ± 22 ms (n=5) | 1.25 s ± 5.1 ms (n=5) |
+| `impl-10pct` | — | 10.31 s ± 275 ms (n=5) | 10.09 s ± 108 ms (n=5) |
+| `mid-iface` | — | 52.21 s ± 238 ms (n=2) | 52.46 s ± 863 ms (n=2) |
+| `root-iface` | — | 98.87 s ± 86 ms (n=2) | 99.81 s ± 932 ms (n=2) |
+| `add-unit` | — | 692 ms ± 19 ms (n=5) | 605 ms ± 3.3 ms (n=5) |
+
+#### legacy — 10000 units
+
+| Scenario | ninja | cmake --build | yam build |
+|---|---|---|---|
+| `cold` | — | 1053.66 s ± 34.56 s (n=2) | 1039.32 s ± 15.84 s (n=2) |
+| `noop` | 440 ms ± 83 ms (n=5) | 385 ms ± 6.6 ms (n=5) | 154 ms ± 2.2 ms (n=5) |
+| `touch` | 1073.55 s ± 36.97 s (n=2) | — | 348 ms ± 7.3 ms (n=2) |
+| `leaf-impl` | — | 4.53 s ± 1.35 s (n=5) | 3.91 s ± 560 ms (n=5) |
+| `leaf-iface` | — | 4.86 s ± 1.04 s (n=5) | 5.37 s ± 170 ms (n=5) |
+| `impl-1pct` | — | 14.46 s ± 1.33 s (n=5) | 14.16 s ± 1.91 s (n=5) |
+| `impl-10pct` | — | 108.92 s ± 3.77 s (n=5) | 114.29 s ± 4.33 s (n=5) |
+| `mid-iface` | — | 476.09 s ± 5.30 s (n=2) | 495.22 s ± 10.68 s (n=2) |
+| `root-iface` | — | 1084.03 s ± 10.51 s (n=2) | 1089.87 s ± 19.68 s (n=2) |
+| `add-unit` | — | 5.14 s ± 780 ms (n=5) | 5.37 s ± 808 ms (n=5) |
+
+#### modules — 100 units
+
+| Scenario | ninja | cmake --build | yam build |
+|---|---|---|---|
+| `cold` | — | 7.19 s ± 465 ms (n=5) | 6.25 s ± 53 ms (n=5) |
+| `noop` | 8.3 ms ± 0.2 ms (n=5) | 13 ms ± 0.1 ms (n=5) | 2.8 ms ± 0.1 ms (n=5) |
+| `touch` | 4.20 s ± 68 ms (n=5) | — | 4.1 ms ± 0.2 ms (n=5) |
+| `leaf-impl` | — | 234 ms ± 3.5 ms (n=5) | 193 ms ± 9.2 ms (n=5) |
+| `leaf-iface` | — | 658 ms ± 12 ms (n=5) | 620 ms ± 7.1 ms (n=5) |
+| `impl-1pct` | — | 221 ms ± 1.8 ms (n=5) | 181 ms ± 1.4 ms (n=5) |
+| `impl-10pct` | — | 426 ms ± 12 ms (n=5) | 376 ms ± 6.3 ms (n=5) |
+| `mid-iface` | — | 2.48 s ± 112 ms (n=5) | 2.34 s ± 26 ms (n=5) |
+| `root-iface` | — | 3.93 s ± 53 ms (n=5) | 4.08 s ± 225 ms (n=5) |
+| `add-unit` | — | 702 ms ± 4.8 ms (n=5) | 628 ms ± 4.7 ms (n=5) |
+
+#### modules — 1000 units
+
+| Scenario | ninja | cmake --build | yam build |
+|---|---|---|---|
+| `cold` | — | 50.38 s ± 584 ms (n=2) | 45.88 s ± 1.40 s (n=2) |
+| `noop` | 60 ms ± 1.2 ms (n=5) | 64 ms ± 1.2 ms (n=5) | 17 ms ± 0.5 ms (n=5) |
+| `touch` | 43.24 s ± 42 ms (n=2) | — | 29 ms ± 0.4 ms (n=2) |
+| `leaf-impl` | — | 814 ms ± 6.3 ms (n=5) | 442 ms ± 22 ms (n=5) |
+| `leaf-iface` | — | 1.29 s ± 11 ms (n=5) | 911 ms ± 33 ms (n=5) |
+| `impl-1pct` | — | 1.04 s ± 11 ms (n=5) | 662 ms ± 33 ms (n=5) |
+| `impl-10pct` | — | 4.28 s ± 25 ms (n=5) | 3.66 s ± 83 ms (n=5) |
+| `mid-iface` | — | 25.33 s ± 302 ms (n=2) | 24.69 s ± 103 ms (n=2) |
+| `root-iface` | — | 45.77 s ± 2.41 s (n=2) | 43.34 s ± 402 ms (n=2) |
+| `add-unit` | — | 1.48 s ± 9.2 ms (n=5) | 842 ms ± 5.4 ms (n=5) |
+
+#### modules — 10000 units
+
+| Scenario | ninja | cmake --build | yam build |
+|---|---|---|---|
+| `cold` | — | 596.82 s ± 1.50 s (n=2) | 492.13 s ± 9.59 s (n=2) |
+| `noop` | 1.15 s ± 52 ms (n=5) | 1.15 s ± 69 ms (n=5) | 196 ms ± 11 ms (n=5) |
+| `touch` | 562.33 s ± 10.16 s (n=2) | — | 312 ms ± 46 ms (n=2) |
+| `leaf-impl` | — | 21.67 s ± 1.52 s (n=5) | 3.87 s ± 697 ms (n=5) |
+| `leaf-iface` | — | 24.46 s ± 1.62 s (n=5) | 5.55 s ± 1.00 s (n=5) |
+| `impl-1pct` | — | 24.42 s ± 1.13 s (n=5) | 8.03 s ± 2.13 s (n=5) |
+| `impl-10pct` | — | 65.04 s ± 5.29 s (n=5) | 37.87 s ± 928 ms (n=5) |
+| `mid-iface` | — | 252.46 s ± 11.35 s (n=2) | 236.26 s ± 8.74 s (n=2) |
+| `root-iface` | — | 548.90 s ± 4.45 s (n=2) | 527.58 s ± 16.26 s (n=2) |
+| `add-unit` | — | 30.89 s ± 1.21 s (n=5) | 5.39 s ± 607 ms (n=5) |
+
 ## Baseline: CMake + ninja
 
 Measured on 2026-10-11 with `bench run` defaults. yam's column fills in from #20 on.
