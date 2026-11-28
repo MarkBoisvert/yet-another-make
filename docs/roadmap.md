@@ -22,7 +22,8 @@ GitHub issue `#N`.
   - Module dependencies come from **batched `clang-scan-deps -format=p1689`**, plus a
     **persistent scan cache** keyed on file content and flags.
   - Header dependencies come from `-MMD` depfiles written during compilation.
-  - A native fast-path scanner is added only if benchmarks justify it.
+  - A native fast-path scanner is added only if benchmarks justify it. The #28
+    benchmarks didn't, so #29 was closed without one.
 - **Performance is a measured gate.** The benchmark harness lands in M1, and M2
   exits only when yam beats ninja (#28).
 - **Targets use Cargo-style conventions**, with glob overrides for porting existing
@@ -400,6 +401,8 @@ Acceptance criteria quote the C++ prototype's behavior, which becomes the first 
     - Lex the module preamble directly, and fall back to `clang-scan-deps` whenever
       `#if` or macros are present.
     - A test suite cross-checks it against `clang-scan-deps`.
+    - **Closed, not built:** after #28, a scan is under 3% of the smallest modules
+      edit build and under 0.5% at 10k units (`docs/bench.md`).
 
 ## M3 — Toolchain management
 

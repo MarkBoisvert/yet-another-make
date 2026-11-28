@@ -119,12 +119,15 @@ process.
     graph lists up to about 1,800 headers, and the main thread reads each depfile
     as its compile finishes, so a parser that checked each header against the ones
     before it cost 19 s of a build there (#28).
-- **A native fast-path scanner is deferred** (#29). C++20 restricts module
-  declarations at the top of a file enough that, when no `#if` or macros surround
-  them, yam could read them directly. That is built only if #28 shows scanning still
-  matters after caching. If built, it falls back to `clang-scan-deps` whenever the
-  file's top section uses the preprocessor, and a test suite cross-checks it against
-  `clang-scan-deps`.
+- **No native fast-path scanner** (#29). C++20 restricts module declarations at
+  the top of a file enough that, when no `#if` or macros surround them, yam could
+  read them directly, falling back to `clang-scan-deps` otherwise. #28 showed it
+  isn't worth a second implementation of module dependencies: the scan cache means
+  only changed files are scanned, `clang-scan-deps` scans a batch in parallel, and
+  a scan is 12 ms of a 413 ms modules `leaf-impl` at 1k units (2.9%) and 185 ms
+  for 1,000 files, against 37.9 s for `impl-10pct` at 10k (0.5%); see
+  [bench.md](bench.md#scan-cost-29). Revisit only if a benchmark shows scans on
+  the critical path.
 
 ## One standard per project — Decided
 
