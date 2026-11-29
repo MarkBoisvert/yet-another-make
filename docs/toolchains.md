@@ -122,8 +122,8 @@ A full target is made of:
   promises. `yam` checks it against the toolchain:
 
   ```text
-  error: target `aarch64-linux-gnu2.28-libcxx21` needs libc++ 21, but this project's toolchain is 22.1.8-1
-  help: pin a 21.x toolchain with `toolchain = "<version>"` in `[project]`, or drop `-libcxx21`
+  error: target `aarch64-linux-gnu2.28-libcxx21` needs libc++ 21, but this project's toolchain is llvm-22.1.8-1
+  help: pin an `llvm-21` toolchain with `toolchain = "<toolchain>"` in `[project]`, or drop `-libcxx21`
   ```
 * **libc++'s hardening modes aren't part of the target.** They're designed to be
   ABI-compatible, so hardened and unhardened code link together. Hardening is a
@@ -212,7 +212,7 @@ version; `yam` makes sure the program only uses what that version has.
   once, from the build state:
 
   ```text
-  note: the default glibc is now 2.34 (toolchain 30.1.0-1); it was 2.28
+  note: the default glibc is now 2.34 (toolchain llvm-30.1.0-1); it was 2.28
   help: to keep building for glibc 2.28, set `glibc = "2.28"` in `[platform.linux-gnu]`
   ```
 
@@ -264,21 +264,21 @@ changing anything else.
 
 * **`yam target install <triplet>[.<glibc version>]`**:
   * Compiles that triplet's runtimes with the current project's toolchain (its pin,
-    or the release default), or the one named with `--toolchain <version>`.
-  * Writes them to `$HOME/.yam/targets/<toolchain-version>/<triplet>/`.
+    or the release default), or the one named with `--toolchain <toolchain>`.
+  * Writes them to `$HOME/.yam/targets/<toolchain>/<triplet>/`.
   * A glibc version is optional. If given, it's checked against the toolchain's
     range but doesn't change what's built, so a target copied from an error message
     works as-is. Outside the range it's an error that names the range:
 
     ```text
-    error: toolchain 22.1.8-1 supports glibc 2.17 to 2.41, not 2.45
+    error: toolchain llvm-22.1.8-1 supports glibc 2.17 to 2.41, not 2.45
     help: a newer toolchain may support it; see `yam toolchain install`
     ```
 * **`yam target list`**: one line per installed triplet, grouped by toolchain, with
   the glibc range and default, the host, and what the current project uses:
 
   ```text
-  toolchain 22.1.8-1
+  toolchain llvm-22.1.8-1
     x86_64-linux-gnu     glibc 2.17–2.41, default 2.28   (host)
     aarch64-linux-gnu    glibc 2.17–2.41, default 2.28   * used by this project (2.31)
     aarch64-linux-musl
@@ -291,7 +291,7 @@ changing anything else.
   way a missing toolchain does (#9):
 
   ```text
-  error: target `aarch64-linux-gnu` isn't installed for toolchain 22.1.8-1
+  error: target `aarch64-linux-gnu` isn't installed for toolchain llvm-22.1.8-1
   help: run `yam target install aarch64-linux-gnu`
   ```
 * **Stubs are generated on first use** for each glibc version and cached by triplet
@@ -351,7 +351,7 @@ rationale). Summary:
   they take longer to build and have an ordinary, stable ABI, so `yam target
   install` builds them once per toolchain and triplet and caches them.
 * **`yam toolchain` and `yam target` command surface**: resolved. `yam toolchain
-  install <version>` / `yam toolchain update`, and `yam target install`, `list` and
+  install <toolchain>` / `yam toolchain update`, and `yam target install`, `list` and
   `remove` (above). Both are explicit: switching the compiler, or adding a target
   triplet, is a deliberate action, never something a build triggers. See
   [release.md](release.md)'s Two-Tier Path Resolution Fallback Rule, which covers
@@ -377,17 +377,27 @@ which toolchain a build uses. It unblocks #30 (`yam toolchain install` / `update
 and gives #32 its version rule. The package registry's naming and versioning stay
 open in [packages.md](packages.md), though they should reuse whatever this settles.
 
-### Toolchain versions
+### Toolchain names and versions
 
-* **Format: `<llvm-version>-<build>`**, for example `22.1.8-1`. `<llvm-version>` is
-  the upstream LLVM release the toolchain is built from. `<build>` starts at 1 and
-  goes up whenever `toolchains` publishes a new build of the same LLVM release
-  (a build-configuration change, a backported fix, a `yam-iface` fix). The same
-  string names the `toolchains` git tag (`v22.1.8-1`), the OCI tag, and the
-  user-space directory (`$HOME/.yam/toolchain/22.1.8-1/`).
+* **Format: `<family>-<version>-<build>`**, for example `llvm-22.1.8-1`:
+  * `<family>` is the compiler family. Only `llvm` exists, and supporting another
+    family isn't planned. The prefix keeps the name open for one (a `gcc-`
+    toolchain, say) if demand arises. That would be its own design: `yam-iface`,
+    the scanner and `std` module discovery are all LLVM-specific today.
+  * `<version>` is the upstream release the toolchain is built from (LLVM 22.1.8).
+  * `<build>` starts at 1 and goes up whenever `toolchains` publishes a new build of
+    the same release (a build-configuration change, a backported fix, a `yam-iface`
+    fix).
+* **One string everywhere.** The full name, family included, is the `toolchains`
+  git tag (`llvm-22.1.8-1`), the OCI tag, the user-space directory
+  (`$HOME/.yam/toolchain/llvm-22.1.8-1/`), the `yam toolchain install` argument and
+  the `toolchain` pin in `Yam.toml`. The family is always required, never implied,
+  so there's one form to parse and no bare-version special case.
 * **Not SemVer.** In SemVer, `-1` would mark a pre-release, ordered *before*
-  `22.1.8`. `yam` instead orders versions numerically by (major, minor, patch,
-  build). The format stays a valid OCI tag, which can't contain `+`.
+  `22.1.8`. `yam` instead orders toolchains of the same family numerically by
+  (major, minor, patch, build). Toolchains of different families aren't ordered
+  against each other, and nothing needs them to be: a build never picks "the
+  newest". The format stays a valid OCI tag, which can't contain `+`.
 * **Tags are immutable.** A published tag is never pushed again; a new build gets
   a new `<build>`. `yam` also checks digests (below), so a moved tag is detected
   rather than trusted.
@@ -395,7 +405,7 @@ open in [packages.md](packages.md), though they should reuse whatever this settl
 ### Registry layout
 
 * **Toolchains:** one repository, `ghcr.io/yet-another-make/toolchains`, tagged by
-  toolchain version. Each tag is an **OCI image index** with one manifest per
+  the toolchain's full name (`toolchains:llvm-22.1.8-1`), for every family. Each tag is an **OCI image index** with one manifest per
   host platform (Linux x86_64/aarch64, macOS x86_64/aarch64, Windows
   x86_64/aarch64, per "Platform tiers"), so one version means the same toolchain
   on every host. This matches packages, which are one image index per package
@@ -421,8 +431,9 @@ open in [packages.md](packages.md), though they should reuse whatever this settl
 
 ### Which toolchain a build uses
 
-1. **The project's pin, if it has one:** an optional `toolchain = "<version>"` in
-   `[project]` in `Yam.toml`, the exact version string, no ranges. This is the
+1. **The project's pin, if it has one:** an optional `toolchain = "<toolchain>"` in
+   `[project]` in `Yam.toml`, the exact full name (`toolchain = "llvm-22.1.8-1"`), no
+   ranges. This is the
    "project's pinned toolchain" that `yam-iface` uses (see "C++ module interface
    extraction" above). Pinning makes a project build with the same compiler on
    every machine, like `rust-toolchain.toml`.
@@ -431,7 +442,7 @@ open in [packages.md](packages.md), though they should reuse whatever this settl
 The chosen version is looked up with release.md's two-tier rule (user space, then
 the bundled layout). If it isn't installed, the build stops with an `error:` naming
 the version, and a `help:` with the exact command: `yam toolchain install
-<version>` for a pin, `yam toolchain install` for the default. A build never picks
+<toolchain>` for a pin, `yam toolchain install` for the default. A build never picks
 "the newest installed" version, so installing another toolchain can't silently
 change what an existing project builds with.
 

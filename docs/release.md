@@ -26,7 +26,7 @@ The destination directory anchor (root) changes dynamically based on your chosen
 A bundled install carries the release's default toolchain and its host target
 triplet, already installed. The toolchain is a normal LLVM install prefix under
 `libexec/yam/`, in the same layout as a toolchain in user space. Installed target
-triplets sit under `lib/yam/<toolchain-version>/<triplet>/`. Which other triplets a
+triplets sit under `lib/yam/<toolchain>/<triplet>/`. Which other triplets a
 bundled install pre-installs is still open ([toolchains.md](toolchains.md)).
 
 **No target triplet ever contains precompiled `std.pcm`/`std.compat.pcm`,
@@ -53,7 +53,7 @@ root/
 │
 └── lib/
     └── yam/
-        └── 22.1.8-1/                   # Target triplets installed for this toolchain
+        └── llvm-22.1.8-1/                   # Target triplets installed for this toolchain
             └── x86_64-linux-gnu/       # The host's triplet, pre-installed
                 ├── libcxx/
                 │   ├── include/c++/v1/ # libc++ headers, with this triplet's __config_site
@@ -78,9 +78,9 @@ installs never touch the system tree. A build never installs anything into it
 $HOME/
 └── .yam/
     ├── toolchain/
-    │   └── 23.1.0-1/                   # Installed via `yam toolchain install <version>`; same layout as libexec/yam/
+    │   └── llvm-23.1.0-1/                   # Installed via `yam toolchain install <toolchain>`; same layout as libexec/yam/
     └── targets/
-        ├── 23.1.0-1/                   # Target triplets built with toolchain 23.1.0-1
+        ├── llvm-23.1.0-1/                   # Target triplets built with toolchain llvm-23.1.0-1
         │   ├── x86_64-linux-gnu/       # Installed with the toolchain (the host's triplet)
         │   └── aarch64-linux-gnu/      # Installed via `yam target install aarch64-linux-gnu`
         │       ├── libcxx/
@@ -90,7 +90,7 @@ $HOME/
                 └── 2.28/               # glibc link stubs, generated on first use; shared by all toolchains
 ```
 
-`yam toolchain install <version>` / `yam toolchain update` fetches a toolchain
+`yam toolchain install <toolchain>` / `yam toolchain update` fetches a toolchain
 artifact (`ghcr.io/yet-another-make/toolchains`) for the current host platform (see
 [toolchains.md](toolchains.md)) into this directory, and installs the host's target
 triplet for it. Installed target triplets are kept per toolchain version, so
@@ -110,7 +110,7 @@ macOS is not a true FHS platform, so the "root" from the table above is reached 
 * **.dmg**: The disk image mounts a payload with the same `bin/`, `libexec/yam/`, and `lib/yam/` tree, installed by the user to their prefix of choice (defaulting to `/usr/local`) or to `$HOME/.yam/` for an isolated install, matching the Linux **Isolated User Install** case.
 * **Code signing & notarization**: Both the `yam` binary and the bundled `clang`/`lld`/`lldb` executables inside the `.dmg` must be signed with a Developer ID and notarized before distribution, or Gatekeeper will block first launch. This is a separate signing operation from the `toolchains` repo's own signing of its published toolchain artifacts (see `toolchains/docs/ci.md`) — `yam`'s release process re-signs the final bundle it assembles, it doesn't rely on the toolchain artifact's signature propagating through.
 
-Installed target triplets and toolchain versions on macOS follow the identical `$HOME/.yam/targets/<toolchain-version>/<triplet>/` and `$HOME/.yam/toolchain/<version>/` layout described in the Linux User Extension Layout Tree above. macOS target triplets ship no SDK: they use the one from the Xcode Command Line Tools ([toolchains.md](toolchains.md)).
+Installed target triplets and toolchain versions on macOS follow the identical `$HOME/.yam/targets/<toolchain>/<triplet>/` and `$HOME/.yam/toolchain/<toolchain>/` layout described in the Linux User Extension Layout Tree above. macOS target triplets ship no SDK: they use the one from the Xcode Command Line Tools ([toolchains.md](toolchains.md)).
 
 ### 2. Windows Deployment Structure (Unified Root Layout)
 
@@ -119,7 +119,7 @@ Windows distributions skip the libexec and lib/yam/ hierarchies to conform to na
 #### Windows: System/Core Layout Tree (Read-Only / Pre-Bundled)
 
 The same contents as on Linux, flattened: the toolchain's `bin\` tools sit beside
-`yam.exe`, and installed target triplets go under `targets\<toolchain-version>\`.
+`yam.exe`, and installed target triplets go under `targets\<toolchain>\`.
 
 ```text
 root\ (C:\Program Files\YAM\ or %LOCALAPPDATA%\YAM\)
@@ -129,7 +129,7 @@ root\ (C:\Program Files\YAM\ or %LOCALAPPDATA%\YAM\)
 ├── src\, libc\                         # runtime sources, recipes, libc headers and sources
 ├── yam-toolchain.json
 └── targets\
-    └── 22.1.8-1\
+    └── llvm-22.1.8-1\
         └── x86_64-windows-mingw_ucrt\  # The host's triplet, pre-installed
             ├── libcxx\
             └── compiler-rt\
@@ -151,9 +151,9 @@ profile.
 %LOCALAPPDATA%\ (C:\Users\<Username>\AppData\Local\)
 └── YAM\
     ├── toolchain\
-    │   └── 23.1.0-1\                   # Via `yam toolchain install <version>`
+    │   └── llvm-23.1.0-1\                   # Via `yam toolchain install <toolchain>`
     └── targets\
-        ├── 23.1.0-1\
+        ├── llvm-23.1.0-1\
         │   └── aarch64-linux-gnu\      # Via `yam target install aarch64-linux-gnu`
         └── stubs\
 ```
@@ -166,13 +166,13 @@ To bridge pre-bundled installs and user installs, the yam binary resolves **both
 
 1. **Check User Space First**: 
 
-  * On *Linux/macOS*: Verify if a target triplet is installed at $HOME/.yam/targets/<toolchain-version>/<triplet>, or a toolchain version at $HOME/.yam/toolchain/<version>.
-  * On *Windows*: Verify if a target triplet is installed at %LOCALAPPDATA%\YAM\targets\<toolchain-version>\<triplet>, or a toolchain version at %LOCALAPPDATA%\YAM\toolchain\<version>.
+  * On *Linux/macOS*: Verify if a target triplet is installed at $HOME/.yam/targets/<toolchain>/<triplet>, or a toolchain version at $HOME/.yam/toolchain/<toolchain>.
+  * On *Windows*: Verify if a target triplet is installed at %LOCALAPPDATA%\YAM\targets\<toolchain>\<triplet>, or a toolchain version at %LOCALAPPDATA%\YAM\toolchain\<toolchain>.
   * If present, this explicitly overrides system paths, allowing for local target and toolchain updates.
 2. **Fallback to Relative Execution Location Second**: 
 
-  * On *Linux/macOS*: Compute path relative to yam's active binary folder at ../lib/yam/<toolchain-version>/<triplet> (target triplets) or ../libexec/yam (toolchain — the bundled default).
-  * On *Windows*: Compute path relative to yam.exe's active binary folder at .\targets\<toolchain-version>\<triplet> (target triplets) or the flat root itself (toolchain — the bundled default).
+  * On *Linux/macOS*: Compute path relative to yam's active binary folder at ../lib/yam/<toolchain>/<triplet> (target triplets) or ../libexec/yam (toolchain — the bundled default).
+  * On *Windows*: Compute path relative to yam.exe's active binary folder at .\targets\<toolchain>\<triplet> (target triplets) or the flat root itself (toolchain — the bundled default).
   * This guarantees that the default toolchain and host target triplet map instantly out of the box for every channel that bundles them. A bare-binary install bundles nothing, so this tier finds nothing there; see below.
 
 ### 2. Bare-Binary Installs: crates.io and Release Archives
@@ -188,7 +188,7 @@ has no system tree, and the two-tier rule behaves like this:
    `%LOCALAPPDATA%\YAM\` (Windows) holds the toolchains and installed target triplets, with the same
    layout as the User Extension Layout Trees above.
 2. **Tier 2, relative to the binary, finds nothing.** From `~/.cargo/bin/yam` it
-   looks at `~/.cargo/libexec/yam/` and `~/.cargo/lib/yam/<toolchain-version>/<triplet>/`, which
+   looks at `~/.cargo/libexec/yam/` and `~/.cargo/lib/yam/<toolchain>/<triplet>/`, which
    Cargo never creates. On Windows the flat root is Cargo's bin directory itself,
    which holds Cargo's and rustup's own executables, not Clang. Not finding anything
    there isn't an error; resolution simply moves on.
@@ -204,18 +204,18 @@ host's target triplet too.**
   ```text
   error: no toolchain is installed
 
-  help: run `yam toolchain install` to install the default toolchain (<version>)
+  help: run `yam toolchain install` to install the default toolchain (<toolchain>)
   ```
 
   `yam toolchain install` with no version installs the release's default
-  toolchain into `$HOME/.yam/toolchain/<version>/` (or
-  `%LOCALAPPDATA%\YAM\toolchain\<version>\`), and later builds find it in tier 1.
+  toolchain into `$HOME/.yam/toolchain/<toolchain>/` (or
+  `%LOCALAPPDATA%\YAM\toolchain\<toolchain>\`), and later builds find it in tier 1.
   Each `yam` release pins its default as a version and digest
   ([toolchains.md](toolchains.md)'s "What a `yam` release pins"). Whether `YAM_CXX` stays as an
   explicit escape hatch to a system Clang is decided with #30 and #32.
 * **Host target triplet: installed with the toolchain.** `yam toolchain install`
   builds the host's runtimes with the new toolchain and installs them under
-  `$HOME/.yam/targets/<version>/<triplet>/` (or the `%LOCALAPPDATA%` equivalent), so
+  `$HOME/.yam/targets/<toolchain>/<triplet>/` (or the `%LOCALAPPDATA%` equivalent), so
   native builds need nothing else. This needs no network beyond the toolchain
   download: the toolchain carries the sources. It takes time once (libc++ was
   estimated at ~20-30s, plus compiler-rt; not measured). Other target triplets are

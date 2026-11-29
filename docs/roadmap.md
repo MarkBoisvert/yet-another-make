@@ -416,11 +416,11 @@ Acceptance criteria quote the C++ prototype's behavior, which becomes the first 
 
 ## M3 — Toolchain management
 
-30. **`yam toolchain install <version>` / `yam toolchain update`** (toolchain)
+30. **`yam toolchain install <toolchain>` / `yam toolchain update`** (toolchain)
     - The versioning/tagging scheme is decided (`docs/toolchains.md`, "Versioning and
       tagging"). Still `blocked` on a published toolchain: the
       `yet-another-make/toolchains` repository exists but hasn't published one.
-    - With no `<version>`, `yam toolchain install` installs the release's default
+    - With no `<toolchain>`, `yam toolchain install` installs the release's default
       toolchain. A build with no toolchain recommends that command (#9,
       `docs/release.md`).
     - It also installs the host's target triplet for the new toolchain (#31).
@@ -429,7 +429,7 @@ Acceptance criteria quote the C++ prototype's behavior, which becomes the first 
 31. **`yam target install <triplet>` / `list` / `remove`** (toolchain)
     - Builds a target triplet's runtimes (libc++, libc++abi, libunwind, compiler-rt)
       locally from the toolchain's sources and recipes, with yam's own engine, into
-      `$HOME/.yam/targets/<toolchain-version>/<triplet>/`. Never downloads, and a build
+      `$HOME/.yam/targets/<toolchain>/<triplet>/`. Never downloads, and a build
       never runs it (`docs/toolchains.md`, "Target triplets are built locally").
     - An optional glibc version (`aarch64-linux-gnu.2.28`) is checked against the
       toolchain's range. One install serves every supported glibc version.
