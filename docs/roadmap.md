@@ -30,9 +30,16 @@ GitHub issue `#N`.
   code (#10).
 - **`std` is a minimum, and each project compiles at one standard**, raised only by
   its direct dependencies (#10).
-- **Compatibility guarantee:** a lib built and published by yam works when linked
-  into any other yam build on the same toolchain line. Prebuilt and closed-source
-  binaries are first-class (#33).
+- **Compatibility guarantee:** everything built for the same full target links
+  together. A lib built and published by yam works in any build whose full target
+  accepts it, including newer toolchains and newer glibc versions. Prebuilt and
+  closed-source binaries are first-class (#33).
+- **Toolchains are installed, target triplets are built locally.** `yam toolchain
+  install` downloads one toolchain that carries everything needed for every supported
+  target triplet; `yam target install` builds one, offline. A build never installs
+  either. Programs are built for a chosen glibc version (default: the oldest in
+  standard support, 2.28 today), never the build machine's (#30, #31,
+  `docs/toolchains.md`).
 - **Allocator: mimalloc on every target.** Official Linux release binaries are
   static musl + mimalloc; `cargo install` builds natively and still gets mimalloc
   (#8, #27).
@@ -140,8 +147,8 @@ yet-another-make/
      binary) finds nothing, so the default toolchain and target live in user space
      instead of being bundled.
    - The toolchain is never downloaded by a build: one without a toolchain stops with
-     a `help:` to run `yam toolchain install` (#30). The host target's `libcxx/` is
-     still built on first use, which needs no network.
+     a `help:` to run `yam toolchain install` (#30). That command also installs the
+     host's target triplet, so native builds need nothing else.
    - Document crates.io as a distribution channel alongside RPM, DEB, Snap, Windows
      and macOS.
 
@@ -411,13 +418,27 @@ Acceptance criteria quote the C++ prototype's behavior, which becomes the first 
 
 30. **`yam toolchain install <version>` / `yam toolchain update`** (toolchain)
     - The versioning/tagging scheme is decided (`docs/toolchains.md`, "Versioning and
-      tagging"). Still `blocked` on published artifacts: the
-      `yet-another-make/toolchains` repository doesn't exist yet.
+      tagging"). Still `blocked` on a published toolchain: the
+      `yet-another-make/toolchains` repository exists but hasn't published one.
     - With no `<version>`, `yam toolchain install` installs the release's default
       toolchain. A build with no toolchain recommends that command (#9,
       `docs/release.md`).
-31. **Local libc++ build for an uncached target triplet** (toolchain)
-    - Happens transparently on first use, per `docs/toolchains.md`.
+    - It also installs the host's target triplet for the new toolchain (#31).
+    - `yam toolchain update`: decide whether it looks for newer `<build>`s, and whether
+      it offers to rebuild the target triplets installed for the previous toolchain.
+31. **`yam target install <triplet>` / `list` / `remove`** (toolchain)
+    - Builds a target triplet's runtimes (libc++, libc++abi, libunwind, compiler-rt)
+      locally from the toolchain's sources and recipes, with yam's own engine, into
+      `$HOME/.yam/targets/<toolchain-version>/<triplet>/`. Never downloads, and a build
+      never runs it (`docs/toolchains.md`, "Target triplets are built locally").
+    - An optional glibc version (`aarch64-linux-gnu.2.28`) is checked against the
+      toolchain's range. One install serves every supported glibc version.
+    - glibc link stubs are generated on first use per version and cached.
+    - With it, or right after it: `--target` for `yam build` (reserved since #17),
+      `target/<triplet>/<Profile>/`, the `[platform.*]` glibc setting in `Yam.toml`
+      (`docs/build.md`), and passing the full target to Clang (`--target`, `--sysroot`,
+      `-nostdinc++` with the triplet's libc++ headers, its libraries and module
+      manifest).
 32. **Two-tier path resolution** (toolchain)
     - User space first (`$HOME/.yam` / `%LOCALAPPDATA%\YAM`), then the bundled
       layout relative to the `yam` binary, per `docs/release.md`.
@@ -430,8 +451,11 @@ Start the #33 design work alongside M2, so it is ready when #28 passes.
 33. **Design: resolve `docs/packages.md` open questions** (packages, design)
     - Covers media type, naming/tags, version ranges, auth, cache, resolver and
       `Yam.lock`. Implementation issues get filed once this closes.
-    - **Requirement — compatibility guarantee:** a lib built and published by yam
-      works when linked into any other yam build on the same toolchain line.
+    - **Requirement — compatibility guarantee:** everything built for the same full
+      target links together (`docs/toolchains.md`). A lib built and published by yam
+      works when linked into any yam build whose full target accepts it: same
+      architecture, OS, libc, C++ standard library and ABI-affecting variants, with a
+      glibc version and libc++ major no newer than the project's.
       Mechanisms already decided:
       - `std` is a minimum, and each project compiles at
         `max(own std, direct dependencies' declared std)` (#10).
@@ -453,16 +477,19 @@ Start the #33 design work alongside M2, so it is ready when #28 passes.
           wasn't prebuilt).
       - **ABI fingerprint, checked at resolve time, not link time:** each prebuilt
         binary records:
-        - target triplet
-        - toolchain major version
+        - full target: target triplet, glibc version, C++ standard library and its
+          major version (`aarch64-linux-gnu2.28-libcxx22`)
         - libc++ ABI version
         - exceptions and RTTI on or off
         - PIC
         - sanitizers
         - `_LIBCPP_ABI_*` overrides
 
-        A mismatch is a clear error, for example "foo 1.2 was built for libc++ ABI
-        v1 / clang 22; this build uses …".
+        A mismatch is a clear error, for example "foo 1.2 was built for glibc 2.31,
+        but this project is built for glibc 2.28". A package with an older glibc
+        version or libc++ major is accepted; a newer one is an error, never a silent
+        raise. Open: how to handle Clang's rare ABI fixes across majors
+        (`-fclang-abi-compat`).
       - **ODR guard:** exported inline and template bodies are compiled in the
         consumer at the consumer's project standard. At publish, `yam-iface` warns when they depend
         on `__cplusplus` or feature-test macros.

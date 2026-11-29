@@ -146,6 +146,11 @@ correct the claim in the same change.
 
 ### Terminology (strict)
 
+User-facing text (CLI messages, README, user docs) uses the terms users type or
+see: "glibc 2.28", "built for glibc 2.28", "the default glibc". Don't use design
+jargon such as "floor"; explain a concept once in the docs instead.
+
+
 Use the terms in `docs/glossary.md` consistently in code, docs, issues and CLI
 output:
 * **project**: the source tree with a `Yam.toml`; what you build.
@@ -166,8 +171,9 @@ The crate name `yet-another-make` uses Cargo's sense of "package"; that's unrela
   first, then relative to the binary).
 * `docs/packages.md`: the OCI/GHCR package model. Don't invent resolution or registry
   behavior that the doc still lists as open.
-* `docs/toolchains.md`: the `toolchains` repo split, toolchain pinning, and libc++ per
-  target triplet.
+* `docs/toolchains.md`: the contract with the `toolchains` repo: what a toolchain
+  contains, toolchain pinning, target triplets and full targets, glibc versions, and
+  `yam target install`.
 * `docs/modules.md`: `yam-iface` interface extraction at publish time.
 
 ### Workflow

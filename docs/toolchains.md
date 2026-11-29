@@ -1,81 +1,313 @@
-# Toolchain & Target Build Infrastructure
+# Toolchains & Target Triplets
 
 ## Overview
 
-Building and packaging the Clang toolchain and target-triplet sysroots that
-`yam` bundles/downloads (see [release.md](release.md) for the on-disk layout
-they end up in) is split out of this repo into **one** dedicated repo,
+The Clang toolchain that `yam` installs (see [release.md](release.md) for the on-disk
+layout) is built and published by one dedicated repo,
 [`yet-another-make/toolchains`](https://github.com/yet-another-make/toolchains)
-(called `toolchains` below), because it builds on a different cadence and
-process than `yam` itself. It lives in the `yet-another-make` GitHub
-organization, which also owns the registry it publishes to.
+(called `toolchains` below), because it builds on a different cadence and process
+than `yam` itself. It lives in the `yet-another-make` GitHub organization, which also
+owns the registry it publishes to.
 
-This used to be documented as a 3-repo split (`yam`, a toolchain repo and a
-targets repo). It's 2 repos now. Target-triplet sysroot/artifact production
-turned out to share the same underlying machinery `toolchains` already
-needs for cross-compiling itself (see "Why target artifacts live in
-`toolchains`" below) — there's no separate targets repo, and no plan to
-create one. The repo was first planned as `yam-toolchain`; that name was
-dropped because, since #34, a `yam-<name>` reads as an external `yam`
-command.
+There are two repos and one kind of published artifact: **toolchains**. Nothing is
+published per target triplet. A toolchain carries everything needed to build any
+target triplet it supports, and `yam target install` builds one locally (see
+"Target triplets are built locally" below). An earlier design published
+per-triplet sysroot and `libc++` artifacts from a separate targets repo, and later
+from `toolchains`; both were dropped. The repo was first planned as
+`yam-toolchain`; that name was dropped because, since #34, a `yam-<name>` reads as
+an external `yam` command.
 
-## What `toolchains` builds
+The `toolchains` repo's own docs (`toolchains/docs/`) describe how this is built.
+This doc is the **contract** between the two repos: what a toolchain contains, how
+it's versioned, and how `yam` uses it. A change to the contract starts as a PR here.
 
-* **Host toolchain**: `clang`, `clang++`, `lld`, `lldb`, `lldb-server`,
-  `clangd`, `clang-format`, `clang-tidy`, `clang-scan-deps`, and the
-  associated Clang resource headers (`lib/clang/22/include/`). Compiling
-  LLVM/Clang itself, one build per supported host platform (see "Platform
-  tiers" below). Also includes `yam-iface` — `yam`'s own C++ module
-  interface extraction tool, built against this same pinned LLVM version
-  using LibTooling (not an upstream LLVM tool, but built and shipped
-  alongside them for the same version-pinning reasons); see
-  [modules.md](modules.md).
-* **Target artifacts**: per target triplet (e.g. `x86_64-linux-glibc2.17`),
-  a lightweight sysroot skeleton (headers, `crt/`, ABI-stub link data — see
-  `toolchains/docs/targets.md`) plus a compiled `libcxx/` bundle
-  (`libc++.a`, `libc++abi.a`, `libunwind.a`) built against a specific
-  pinned toolchain version. One artifact per (toolchain version,
-  target triple, build variant). **Never includes `std.pcm`/
-  `std.compat.pcm`** — those are deliberately never precompiled, cached,
-  or published anywhere; see "Resolved decisions" below.
+## Toolchain or target triplet?
 
-Both are published as OCI artifacts to GHCR, using the same
-"OCI artifact → registry → pull/verify/unpack" model as the package
-registry described in [packages.md](packages.md) — one shared
-artifact-fetch code path in `yam`, reused across user packages, toolchain
-versions, and target artifacts.
+* A **toolchain** holds what runs on the host: the compiler, the linker and the
+  tools around them, plus the sources, headers and data needed to build target
+  triplets.
+* What's **compiled per target triplet** and linked into users' programs belongs to
+  the target triplet, the host's own included: libc++, libc++abi, libunwind,
+  compiler-rt and, later, libomp. A toolchain ships none of them compiled.
 
-## Why target artifacts live in `toolchains`
+That keeps one way of finding libc++ for host and cross builds alike.
 
-Cross-compiling Clang/LLD/LLDB *for* a target platform that doesn't have
-hosted native CI runners (see "Platform tiers") requires a sysroot to
-cross-compile against — the same sysroot skeleton `yam` needs to
-transparently build a target's `libcxx/` locally the first time a build
-references a triplet that isn't already cached (see "Resolved decisions"
-below — v1 has no explicit `yam target add` command). Rather than building
-that sysroot-production capability twice — once inside `toolchains` to
-bootstrap its own cross-builds, once elsewhere to serve end users — it
-lives in one place, and both consumers pull from it.
+## What a toolchain contains
 
-`yam` itself has no build-time dependency on producing sysroots or
-compiling `libc++` from source as part of its own repo — it only *consumes*
-the `toolchains` repo's published artifacts (at its own release-build time, to
-vendor a broad default skeleton set into the installer, and at runtime via
-`yam toolchain update`), plus it contains the CLI-level logic to build
-`libc++` locally, transparently, using an already-pinned toolchain the
-first time a build references a target triplet whose `libcxx/` bundle
-isn't already present — no cached artifact or network access required.
-`std.pcm`/`std.compat.pcm` are a separate, unconditional case: `yam`
-always compiles those locally, into each project's own build directory, for
-every triplet, regardless of whether `libcxx/` came from the base install, a
-local build, or (later) an OCI fetch — see `toolchains/docs/targets.md` for the full
-design, measured build costs, and why.
+**Host tools**, added by milestone in the `toolchains` repo
+(`toolchains/docs/architecture.md` has the full list and the reason for each):
+
+* **First toolchain:**
+  * `clang`, `clang++`, `lld`, `clang-scan-deps` and Clang's resource headers
+    (`lib/clang/<major>/include/`).
+  * `llvm-ar` and `llvm-ranlib`. `yam` already archives static libraries with
+    `llvm-ar rcs` (`src/toolchain/mod.rs`); without it, `yam` would fall back to
+    the host's `ar`, which isn't pinned.
+  * `clangd`, which must be the same version as the compiler, especially for
+    modules.
+* **`yam-iface`:** `yam`'s module interface extraction tool, built against the same
+  LLVM with LibTooling. It's not an upstream LLVM tool, but it's shipped with them
+  for the same version-pinning reasons; see [modules.md](modules.md).
+* **With the other hosts:** `clang-cl`, `llvm-lib`, `llvm-rc`, `llvm-mt`,
+  `llvm-dlltool` and `dsymutil`.
+* **Developer tools:**
+  * debugging: `lldb`, `lldb-server`, `lldb-dap`
+  * formatting and linting: `clang-format`, `clang-tidy`,
+    `clang-apply-replacements`, `git-clang-format`, `run-clang-tidy`
+  * diagnostics: `llvm-symbolizer`, `llvm-cxxfilt`, `llvm-nm`, `llvm-objdump`,
+    `llvm-readobj`/`llvm-readelf`, `llvm-size`
+* **When `yam` needs them:** `llvm-strip` and `llvm-objcopy` (opt-in stripping),
+  `llvm-profdata` and `llvm-cov` (coverage and PGO), `llvm-dwp` (split DWARF).
+
+**Everything needed to build target triplets:**
+
+* the source of libc++, libc++abi, libunwind and compiler-rt (later libomp), from
+  the same LLVM release
+* **build recipes**: each runtime's source files and flags per target triplet, as
+  data that `yam` runs with its own build engine. They're exported by the
+  `toolchains` repo from LLVM's own CMake build, so the user needs no CMake.
+* libc headers for every supported libc: glibc, musl, mingw-w64, and the Linux
+  kernel headers
+* **glibc's symbol table**: every glibc symbol and the glibc version that added it,
+  from which `yam` generates link stubs for any supported glibc version
+* the source of musl and of mingw-w64's C runtime, since those libcs are built and
+  linked statically
+
+**Metadata** (`yam-toolchain.json`): the version, the LLVM commit, the host, the
+build flags, the supported glibc versions and the default glibc, and the minimum
+Linux kernel version.
+
+**Never** `std.pcm` or `std.compat.pcm`; see "Resolved decisions" below.
+
+A toolchain is one install prefix in LLVM's own layout (`bin/`,
+`lib/clang/<major>/include/` and so on), so `clang++` finds its resource headers
+with no extra flags. The exact layout is in `toolchains/docs/architecture.md`.
+
+## Target triplets — Decided
+
+### Every build for the same target links together
+
+The rule this section serves: **anything built for the same full target (below)
+always links with everything else built for it.** Every part that can break
+linking is part of the full target; nothing that doesn't is.
+
+### Names
+
+A user names a **target triplet**, and `yam` works out the **full target** from it
+and the project's toolchain.
+
+| | Example | Who sets it |
+|---|---|---|
+| **Target triplet** | `aarch64-linux-gnu`, or `aarch64-linux-gnu.2.28` with a glibc version | `--target`, or the project's settings |
+| **Full target** | `aarch64-linux-gnu2.28-libcxx22` | `yam`: the triplet, the glibc version in effect, and the toolchain's C++ standard library |
+
+A full target is made of:
+
+| Part | Why it affects linking | Example |
+|---|---|---|
+| architecture, OS | always | `aarch64-linux` |
+| libc and its version | glibc's versioned symbols | `gnu2.28`; `musl` has no version |
+| C++ standard library, its ABI version and major version | different libraries, layouts or symbols don't mix | `libcxx22` (ABI version 1) |
+| ABI-affecting variants | e.g. a MemorySanitizer libc++ needs every object instrumented | none yet |
+| minimum OS version, elsewhere | the same rule as glibc | the macOS deployment target, the minimum Windows version |
+
+* **The libc++ version is the toolchain's.** libc++ comes from the same LLVM release
+  as the compiler, and the two are never mixed. A toolchain compiles against its own
+  libc++ headers, so what it builds needs that libc++ major or newer. The libc++
+  part of the full target is therefore set by the toolchain pin, never chosen
+  separately. Only the major appears: a patch or `<build>` release doesn't change
+  the ABI.
+* **A full target can be written out**, for example to state exactly what a project
+  promises. `yam` checks it against the toolchain:
+
+  ```text
+  error: target `aarch64-linux-gnu2.28-libcxx21` needs libc++ 21, but this project's toolchain is 22.1.8-1
+  help: pin a 21.x toolchain with `toolchain = "<version>"` in `[project]`, or drop `-libcxx21`
+  ```
+* **libc++'s hardening modes aren't part of the target.** They're designed to be
+  ABI-compatible, so hardened and unhardened code link together. Hardening is a
+  build setting.
+* `yam` shows the full target in its output (`Compiling for
+  aarch64-linux-gnu2.28-libcxx22`), records it in the build state, and records it in
+  every package it publishes.
+* The exact name syntax is still open (below). It must work as a path and as an OCI
+  repository name, which can't contain `+`.
+
+### The C++ standard library
+
+* **libc++, ABI version 1, linked statically**, on every platform except the MSVC
+  ABI. That's what `yam` builds and ships.
+* **MSVC ABI (`*-windows-msvc`):** the MSVC STL, from Visual Studio or the Build
+  Tools, like the Windows SDK (below). libc++ on MSVC isn't ABI-compatible with code
+  built against the STL. Whether a libc++-on-MSVC variant is also worth offering is
+  open.
+* **libstdc++:** not planned. The full target names the standard library, so it
+  could be added later without renaming every target.
+
+### glibc version
+
+A program built for glibc 2.28 runs on glibc 2.28 and newer. The user picks the
+version; `yam` makes sure the program only uses what that version has.
+
+* **Linking never uses the system's libc.** `yam` generates stub libraries for the
+  chosen glibc version from the toolchain's symbol table, caches them, and links
+  against them. Each stub carries glibc's versioned symbols, so the linker binds
+  `memcpy@GLIBC_2.2.5` rather than a newer version. That's the cause of Cargo's
+  well-known glibc problem (it links against the build machine's libc), and the
+  technique Zig uses.
+* **A call to something newer than the chosen version fails to link**, with an
+  explanation rather than the linker's undefined symbol:
+
+  ```text
+  error: `getrandom` needs glibc 2.25, but this build is for glibc 2.17
+  help: build for glibc 2.25 with `--target x86_64-linux-gnu.2.25`, or set `glibc = "2.25"` in `[platform.linux-gnu]`
+  ```
+
+  The headers are one set, from the newest supported glibc, so this is caught at
+  link time. Headers guarded by glibc version, as Zig has, could catch it at compile
+  time later.
+* **One install serves every supported version.** A target triplet's runtimes are
+  built once, against the lowest glibc version the toolchain supports, so they work
+  for every version from there up.
+* **Supported versions** run from the lowest the symbol table and libc++ allow to
+  the newest glibc in the symbol table. Each toolchain records its range. libc++'s
+  own minimum glibc version hasn't been checked yet. It may set the lowest version,
+  possibly above 2.17.
+* **Which version a build uses**, first match wins:
+  1. the version in `--target` (`x86_64-linux-gnu.2.31`), for one build
+  2. `glibc = "<version>"` in `[platform.linux-gnu]` in `Yam.toml`
+  3. the toolchain's default glibc
+
+### The default glibc
+
+* **Never detected from the build machine.** A host build uses the same default as a
+  cross build. "Host" only picks the triplet, never the glibc version. So the same
+  project builds the same way on every machine, and `yam` never reads the system's
+  glibc version for a build. (When running tests, `yam` may warn that this machine's
+  glibc is older than the program needs; that never changes the output.)
+* **Policy: the oldest glibc among the Linux distribution releases in their
+  vendor's standard support**, on the day the toolchain's LLVM major version is
+  released. The distributions considered are RHEL and its rebuilds (Alma, Rocky),
+  Ubuntu LTS, Debian stable and oldstable, SLES and Amazon Linux. The exact list is
+  in `toolchains/docs/platforms.md`.
+* **Standard support only, not paid extended support.** Extended support (RHEL 7's
+  ELS, Ubuntu's ESM) would pull the default back to glibc 2.17:
+  * everyday functions would fail to link (`getrandom`, `reallocarray`,
+    `memfd_create`, `statx`, `gettid`, `close_range`)
+  * an old kernel would come with it
+  * it can't be tested on maintained systems
+
+  Users who need it set `glibc = "2.17"` themselves, if the toolchain supports it.
+* **Today that's glibc 2.28** (RHEL 8, in standard support until 2029). It matches
+  Python's `manylinux_2_28` baseline. Check the distribution table at each LLVM
+  major release.
+* **It changes only with a new LLVM major version** of the toolchain, never with a
+  `<build>` bump and never with a `yam` release. A new major already changes the
+  full target (`libcxx22` → `libcxx23`), so everything that affects linking changes
+  at once. It's recorded in the toolchain's metadata, shown by `yam target list`,
+  and never goes down.
+* A project that sets neither its glibc version nor its toolchain can see the
+  default change when a `yam` upgrade brings a newer default toolchain. `yam` says so
+  once, from the build state:
+
+  ```text
+  note: the default glibc is now 2.34 (toolchain 30.1.0-1); it was 2.28
+  help: to keep building for glibc 2.28, set `glibc = "2.28"` in `[platform.linux-gnu]`
+  ```
+
+### Minimum Linux kernel version
+
+A glibc version doesn't guarantee kernel features: a glibc symbol can exist while
+the kernel lacks the system call behind it. Each toolchain records a minimum Linux
+kernel version, set by the same distribution policy as the default glibc (RHEL 8
+means kernel 4.18). It's part of what a Linux target promises. Whether users can
+set it is open.
+
+### Platform SDKs that can't be shipped
+
+| Target triplet | Ships complete | Needs on the build machine | Cross-compiling to it |
+|---|---|---|---|
+| Linux (glibc, musl) | yes | nothing | yes |
+| Windows, MinGW (`*-windows-mingw_ucrt`) | yes | nothing | yes |
+| Windows, MSVC ABI (`*-windows-msvc`) | no: the Windows SDK and MSVC STL can't be redistributed | Visual Studio or the Build Tools | no |
+| macOS | no: Apple's SDK license doesn't allow redistributing it | the Xcode Command Line Tools (`xcrun --show-sdk-path`) | no |
+
+Zig ships macOS libc headers and link stubs. Whether `yam` may do the same hasn't
+been checked, so until then macOS needs the Command Line Tools.
+
+## Target triplets are built locally — Decided
+
+`yam` never downloads a target triplet. The toolchain carries everything needed
+(above), and `yam target install` compiles it, the way `cargo install` compiles
+from source:
+
+* **No network**, and no per-triplet registry to publish to and keep in sync.
+* **Every target triplet is treated the same way**, the host's included.
+* **Any combination of glibc version and variant works**, with no matrix of
+  published artifacts.
+
+The costs:
+
+* **One install step per target triplet.** The host's triplet is installed by
+  `yam toolchain install`, so only cross builds need the extra command.
+* **The install takes time:** libc++ was estimated at ~20–30 s, plus compiler-rt,
+  plus the whole C library for musl and mingw-w64. Not measured yet; see
+  `toolchains/docs/targets.md`'s "Measured build costs".
+* **A larger toolchain**, for the headers and sources of every libc. Not measured.
+* **`yam` runs the recipes itself.**
+
+A prebuilt download could later become an option of `yam target install`, without
+changing anything else.
+
+### The `yam target` commands
+
+* **`yam target install <triplet>[.<glibc version>]`**:
+  * Compiles that triplet's runtimes with the current project's toolchain (its pin,
+    or the release default), or the one named with `--toolchain <version>`.
+  * Writes them to `$HOME/.yam/targets/<toolchain-version>/<triplet>/`.
+  * A glibc version is optional. If given, it's checked against the toolchain's
+    range but doesn't change what's built, so a target copied from an error message
+    works as-is. Outside the range it's an error that names the range:
+
+    ```text
+    error: toolchain 22.1.8-1 supports glibc 2.17 to 2.41, not 2.45
+    help: a newer toolchain may support it; see `yam toolchain install`
+    ```
+* **`yam target list`**: one line per installed triplet, grouped by toolchain, with
+  the glibc range and default, the host, and what the current project uses:
+
+  ```text
+  toolchain 22.1.8-1
+    x86_64-linux-gnu     glibc 2.17–2.41, default 2.28   (host)
+    aarch64-linux-gnu    glibc 2.17–2.41, default 2.28   * used by this project (2.31)
+    aarch64-linux-musl
+  ```
+
+  (Illustrative numbers; the real ones come from the toolchain's metadata.)
+* **`yam target remove <triplet>`**: removes the whole install, every glibc version
+  included. Given a version, it's an error explaining that.
+* **A build never installs anything.** A missing triplet stops the build, the same
+  way a missing toolchain does (#9):
+
+  ```text
+  error: target `aarch64-linux-gnu` isn't installed for toolchain 22.1.8-1
+  help: run `yam target install aarch64-linux-gnu`
+  ```
+* **Stubs are generated on first use** for each glibc version and cached by triplet
+  and version alone, shared across toolchains. That's cheap (not measured), so the
+  install doesn't generate them all.
+* **Cross builds get their own output directory**, as with Cargo's
+  `target/<triple>/debug`: `target/<triplet>/<Profile>/` (Proposed, with
+  `--target`).
+* **Not planned yet:** a runner for `yam run` and `yam test` on a cross target, like
+  Cargo's `target.<triple>.runner`.
 
 ## Platform tiers
 
 The `toolchains` repo does not attempt to match Zig's full ~23-platform release
-matrix (see `toolchains/docs/platforms.md` for the complete tier
-breakdown and rationale). Summary:
+matrix (see `toolchains/docs/platforms.md` for the complete tier breakdown and
+rationale). Summary:
 
 * **Tier 1** (native builds, hosted CI runners, full two-stage bootstrap if
   ever enabled): Linux x86_64/aarch64, macOS x86_64/aarch64, Windows
@@ -87,11 +319,9 @@ breakdown and rationale). Summary:
 
 ## Resolved decisions
 
-* **Build order**: the `toolchains` repo's host toolchain build has no dependency
-  on target artifacts. Target artifacts *do* depend on a specific published
-  toolchain version (to compile `libc++` against it), so within
-  the `toolchains` repo's own pipeline, toolchain builds land before the target
-  artifacts that reference them.
+* **Build order**: the `toolchains` repo builds the toolchain first. Its CI then
+  builds the host's runtimes from the toolchain's own recipes, to prove them, but
+  publishes only the toolchain.
 * **Bootstrap strategy**: start with a **single-stage build** (compile once
   with the build environment's system/native compiler — no PGO, no LTO
   bootstrap). This produces a fully correct, usable Clang; the traditional
@@ -102,12 +332,12 @@ breakdown and rationale). Summary:
   measured for real. See `toolchains/docs/architecture.md`.
 * **`std.pcm`/`std.compat.pcm` are never cached, bundled, or published,
   anywhere** — always compiled locally, as an ordinary build artifact in
-  the project's build directory. Measured on real hardware at ~2s to compile from
-  scratch (see `toolchains/docs/targets.md`), so there's no build-time
+  the project's build directory. Estimated at ~2s to compile from
+  scratch (to be measured; see `toolchains/docs/targets.md`), so there's no build-time
   incentive to cache it; separately, a `.pcm`'s module interface format is
   not stable across Clang versions *or* differing compile flags, so
   precompiling and distributing it centrally would be fragile in ways a
-  toolchain-version-and-triple-level cache key can't fully capture.
+  toolchain-version-and-triplet-level cache key can't fully capture.
   Building it fresh for the exact build configuration that needs it
   sidesteps that class of bug entirely. **"Never cached" means never
   shared outside the build directory, not "recompiled on every
@@ -115,31 +345,17 @@ breakdown and rationale). Summary:
   like any object file, keyed on the clang binary's identity, the full
   compile command (flags, effective `std`, triplet) and `std.cppm`, and
   rebuilt only when one of those changes. Recompiling it on every
-  invocation would put a ~2s floor under no-op builds and break the
-  beat-ninja no-op gate (see [build.md](build.md)). `libc++.a`/`libc++abi.a`/`libunwind.a` are a
-  genuinely different case (~20-30s, ordinary ABI stability) and *are*
-  worth caching/fetching — that's what the target artifact contains
-  instead.
-* **Target resolution (v1)**: no explicit `yam target add` command. When a
-  build references a target triplet whose `libcxx/` (`libc++.a`/
-  `libc++abi.a`/`libunwind.a`) isn't already present (bundled or previously
-  built), `yam` builds it locally on first use via the currently-pinned
-  toolchain (~20-30s — see `toolchains/docs/targets.md`) and caches it
-  under `$HOME/.yam/targets/<triple>/` for subsequent builds, transparently
-  as part of `yam build`. Fetching a precompiled target artifact from
-  the `toolchains` repo's published OCI artifacts instead of building locally is
-  a possible later optimization (it would slot into the same implicit
-  resolution flow, not add a new command) — not required for v1, since the
-  local-build cost is already small. `std.pcm`/`std.compat.pcm` are not
-  part of this resolution or this cache at all — they are compiled into each
-  project's build directory as ordinary build artifacts, independent of where
-  `libcxx/` came from.
-* **`yam toolchain` command surface**: resolved — `yam` gets
-  `yam toolchain install <version>` / `yam toolchain update`, an explicit
-  command surface (unlike target resolution above) since switching the
-  active compiler version is a deliberate action, not something to trigger
-  implicitly off a build. See [release.md](release.md)'s Two-Tier Path
-  Resolution Fallback Rule, which now also covers toolchain resolution.
+  invocation would add ~2s to every no-op build and break the
+  beat-ninja no-op gate (see [build.md](build.md)). The compiled runtimes
+  (`libc++.a`, `libc++abi.a`, `libunwind.a`, compiler-rt) are a different case:
+  they take longer to build and have an ordinary, stable ABI, so `yam target
+  install` builds them once per toolchain and triplet and caches them.
+* **`yam toolchain` and `yam target` command surface**: resolved. `yam toolchain
+  install <version>` / `yam toolchain update`, and `yam target install`, `list` and
+  `remove` (above). Both are explicit: switching the compiler, or adding a target
+  triplet, is a deliberate action, never something a build triggers. See
+  [release.md](release.md)'s Two-Tier Path Resolution Fallback Rule, which covers
+  both lookups.
 * **C++ module interface extraction**: resolved — developers write module
   logic in a single file (no manual `.cppm`/`.cpp` split); `yam` runs
   `yam-iface` once at `yam publish` time to mechanically derive a thin,
@@ -158,9 +374,8 @@ breakdown and rationale). Summary:
 
 How `toolchains` versions and tags what it publishes, and how `yam` chooses
 which toolchain a build uses. It unblocks #30 (`yam toolchain install` / `update`)
-and gives #32 its version rule. It covers toolchain and target artifacts only; the
-package registry's naming and versioning stay open in [packages.md](packages.md),
-though they should reuse whatever this settles.
+and gives #32 its version rule. The package registry's naming and versioning stay
+open in [packages.md](packages.md), though they should reuse whatever this settles.
 
 ### Toolchain versions
 
@@ -185,13 +400,10 @@ though they should reuse whatever this settles.
   x86_64/aarch64, per "Platform tiers"), so one version means the same toolchain
   on every host. This matches packages, which are one image index per package
   (roadmap, M4).
-* **Targets:** one repository per target triplet,
-  `ghcr.io/yet-another-make/targets/<target-triple>`, tagged with the toolchain
-  version it was built with (`targets/x86_64-linux-glibc2.17:22.1.8-1`). The tag
-  matches exactly, because a target's `libcxx/` is only valid for the toolchain
-  that compiled it (see [release.md](release.md)'s note on invalidation). How
-  build variants are named waits for the first variant beyond the default.
-* Both live under the `yet-another-make` organization, which owns the
+* **No target repositories.** Target triplets are built locally (above). If
+  prebuilt runtimes are ever offered as an option of `yam target install`, their
+  naming is decided then.
+* The repository lives under the `yet-another-make` organization, which owns the
   `toolchains` repo. A `yam` release has the registry base
   (`ghcr.io/yet-another-make`) compiled in.
 
@@ -225,30 +437,66 @@ change what an existing project builds with.
 
 ### Relationship to packages
 
-The ABI fingerprint a prebuilt package records (roadmap, M4) includes the
-toolchain's **major** version, not the full version. Packages therefore stay
-usable across a patch or `<build>` change of the toolchain, and a mismatch is
-reported at resolve time as before.
+A prebuilt package records the full target it was built for. Resolution accepts a
+package when:
+
+* the architecture, OS, libc, C++ standard library and ABI-affecting variants are
+  the same
+* its glibc version is the project's or older: a package built for glibc 2.17 links
+  into a project built for 2.28, not the other way round
+* its libc++ major is the project's toolchain major or older. libc++'s ABI version 1
+  is designed for this: exported symbols aren't removed, and each release's inline
+  functions carry their own ABI tag. That's how one system libc++ on macOS serves
+  apps built with older versions of Xcode.
+
+So a toolchain upgrade keeps existing packages usable. A dependency that needs a
+newer glibc than the project is an **error**, not a silent raise as with `std`
+([build.md](build.md)): `std` is about how code compiles, but the glibc version is
+about where the program runs, and that should be visible in the project's own
+manifest.
+
+```text
+error: dependency `foo` was built for glibc 2.31, but this project is built for glibc 2.28
+help: set `glibc = "2.31"` in `[platform.linux-gnu]`, or use a build of `foo` for glibc 2.28
+```
+
+The one risk in accepting older libc++ majors: Clang occasionally fixes an ABI bug
+in a major version (and keeps the old behavior under `-fclang-abi-compat=<major>`).
+How `yam` handles that is open (below).
 
 ### Left for #30
 
 * What `yam toolchain update` does beyond installing the release's default (for
-  example, whether it looks for newer `<build>`s of the same LLVM release).
-* How `yam toolchain install` lists or removes installed versions.
+  example, whether it looks for newer `<build>`s of the same LLVM release, or
+  offers to rebuild the target triplets installed for the previous toolchain).
+* How installed toolchain versions are listed and removed.
 * Whether `YAM_CXX` stays as an explicit escape hatch to a system Clang (with #32).
 
 ## Open Questions (not yet decided)
 
-* **Versioning/tagging scheme**: decided; see "Versioning and tagging" above.
 * **Bootstrap problem**: how a fresh `yam` install obtains its *first*
-  toolchain artifact before `yam` itself is present to pull it (likely an
-  installer script, similar to `rustup`, rather than solved inside `yam`).
-  Answered for the bare-binary channels (crates.io and the GitHub Release
-  archives): `yam` is already installed there, so the user runs
-  `yam toolchain install` once, and a build without a toolchain stops with a
-  `help:` saying so (it never downloads one itself); see
-  [release.md](release.md)'s Bare-Binary Installs. Still open for the bundled
-  channels.
-* **Default bundled skeleton set**: exactly which targets' lightweight
-  skeletons (not the full `libcxx/` bundle) get vendored into every `yam`
-  install by default, beyond the host's own native triplet.
+  toolchain before `yam` itself is present to pull it (likely an installer script,
+  similar to `rustup`, rather than solved inside `yam`). Answered for the
+  bare-binary channels (crates.io and the GitHub Release archives): `yam` is already
+  installed there, so the user runs `yam toolchain install` once, and a build
+  without a toolchain stops with a `help:` saying so (it never downloads one
+  itself); see [release.md](release.md)'s Bare-Binary Installs. Still open for the
+  bundled channels.
+* **Target triplets a bundled install pre-installs**, beyond the host's own.
+* **The full target's exact syntax**, and which parts can be left out when typing a
+  triplet.
+* **Where a default target triplet is set**: it depends on the machine ("I usually
+  build for arm"), so a local config like Cargo's `.cargo/config.toml`, not
+  `Yam.toml`.
+* **The `[platform.<...>]` table's name.** "Target" already means a project's
+  library or binary ([glossary.md](glossary.md)).
+* **Clang's rare ABI fixes across majors**: accept the documented risk, or build
+  with `-fclang-abi-compat` set to the oldest major among a project's packages.
+* **How Clang finds a target triplet's compiler-rt.** Clang looks in its resource
+  directory, which is in the toolchain. The options are a per-triplet resource
+  directory or explicit flags.
+* **libc++'s minimum glibc version**, which may set the lowest supported version.
+* **Where the glibc symbol table comes from.** Zig has a tool and data for it; its
+  repo is MIT-licensed, but reuse hasn't been checked.
+* **Whether users can set the minimum Linux kernel version.**
+* **A libc++-on-MSVC variant**, beside the MSVC STL.

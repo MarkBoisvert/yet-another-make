@@ -18,17 +18,22 @@ archive format, which means standard OCI tooling (`docker`, `oras`, registry
 UIs, GHCR's built-in package permissions/visibility model) can inspect and
 manage `yam` packages without `yam`-specific tooling.
 
-## Relationship to toolchain/target artifacts
+## Relationship to toolchains and target triplets
 
 This same OCI-artifact-via-GHCR model is also how `toolchains` publishes
-host toolchain builds and target-triplet artifacts (sysroots, compiled
-`libc++` bundles — never `std.pcm`/`std.compat.pcm`, which are always
-built locally instead) — see [toolchains.md](toolchains.md). The
+toolchains — see [toolchains.md](toolchains.md). Target triplets aren't
+published: `yam target install` builds them locally from the toolchain. The
 intent is one shared artifact-fetch code path in `yam` (pull, verify
-digest, unpack) reused across user packages, toolchain versions, and
-target artifacts, so the OCI schema decisions below (media type,
-naming/tagging, digest pinning) should stay consistent with whatever
-`toolchains` needs rather than being designed twice.
+digest, unpack) reused across user packages and toolchain versions, so the
+OCI schema decisions below (media type, naming/tagging, digest pinning)
+should stay consistent with whatever `toolchains` needs rather than being
+designed twice.
+
+**Decided: which prebuilt binaries a project can use.** A package's prebuilt
+binaries record the full target they were built for. Resolution accepts one when
+the architecture, OS, libc, C++ standard library and ABI-affecting variants match,
+its glibc version is the project's or older, and its libc++ major is the project's
+toolchain major or older. See toolchains.md's "Relationship to packages".
 
 ## Why OCI / ghcr instead of a custom index
 
@@ -54,7 +59,7 @@ implemented. Capturing them here so design discussion has a fixed home.
   never shipped (see [toolchains.md](toolchains.md)). Still open for other
   package kinds: header-only packages, packages with no exported module
   interface at all, and whether/how prebuilt binaries are bundled per
-  target triplet within one artifact vs. a multi-arch (OCI image index)
+  full target within one artifact vs. a multi-arch (OCI image index)
   artifact.
 * **Manifest/media type**: custom OCI artifact `mediaType` for `yam`
   packages (e.g. `application/vnd.yam.package.v1+json` manifest with
@@ -70,7 +75,7 @@ implemented. Capturing them here so design discussion has a fixed home.
   `docker`/`~/.docker/config.json` credential helpers? `GITHUB_TOKEN`?
   a `yam login` command?).
 * **Local cache layout**: where downloaded package artifacts are cached
-  on disk (likely alongside the target-triplet layout described in
+  on disk (likely alongside the toolchain and target-triplet layout described in
   [release.md](release.md), e.g. under `$HOME/.yam/`), and how cache
   invalidation/garbage collection works.
 * **Dependency resolution algorithm**: SAT-style resolver vs. simpler
