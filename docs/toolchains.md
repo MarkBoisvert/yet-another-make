@@ -251,14 +251,36 @@ The costs:
 
 * **One install step per target triplet.** The host's triplet is installed by
   `yam toolchain install`, so only cross builds need the extra command.
-* **The install takes time:** libc++ was estimated at ~20–30 s, plus compiler-rt,
-  plus the whole C library for musl and mingw-w64. Not measured yet; see
-  `toolchains/docs/targets.md`'s "Measured build costs".
-* **A larger toolchain**, for the headers and sources of every libc. Not measured.
+* **The install takes time.** For `x86_64-linux-gnu` with `llvm-23.1.6-1`, built
+  from the recipe on 12 CPUs: libc++, libc++abi and libunwind 14.2 s, compiler-rt
+  (builtins, crt, profile) 0.9 s. One run on a machine that wasn't idle; see
+  `toolchains/docs/targets.md`'s "Measured build costs". musl and mingw-w64 add
+  their whole C library; not measured.
+* **A larger toolchain**, for the sources and headers it builds from. The runtime
+  sources and the host's recipe add 22 MB to `llvm-23.1.6-1`; glibc's, musl's and
+  mingw-w64's aren't measured yet.
 * **`yam` runs the recipes itself.**
 
 A prebuilt download could later become an option of `yam target install`, without
 changing anything else.
+
+### How a build uses an installed triplet (Decided, toolchains#3)
+
+* **Each installed triplet is its own Clang resource directory** for compiler-rt:
+  `~/.yam/targets/<toolchain>/<triplet>/compiler-rt/` holds Clang's resource headers,
+  copied from the toolchain (16 MB for LLVM 23), and the triplet's compiler-rt.
+* **yam passes `-resource-dir=<triplet>/compiler-rt`** to every compile and link,
+  and writes it into the compile commands that `clang-scan-deps` and `clangd` read.
+  Clang then finds the builtins, `crtbegin.o` and the sanitizer and profile
+  runtimes itself, so `-fsanitize=` and profiling options work with no flags of
+  yam's own.
+* **The flags come from the recipe's `use`** (toolchains `docs/targets.md`), not
+  from yam's code: the resource directory, `-nostdinc++ -isystem
+  <triplet>/libcxx/include/c++/v1`, and for links `-fuse-ld=lld --rtlib=compiler-rt
+  --unwindlib=libunwind -nostdlib++` with libc++, libc++abi and libunwind. yam
+  records them in the triplet's `yam-target.json`.
+* **The `std` module** comes from the triplet's `libcxx/lib/libc++.modules.json`.
+* Programs built this way use no libgcc and no libstdc++.
 
 ### The `yam target` commands
 
@@ -503,9 +525,6 @@ How `yam` handles that is open (below).
   library or binary ([glossary.md](glossary.md)).
 * **Clang's rare ABI fixes across majors**: accept the documented risk, or build
   with `-fclang-abi-compat` set to the oldest major among a project's packages.
-* **How Clang finds a target triplet's compiler-rt.** Clang looks in its resource
-  directory, which is in the toolchain. The options are a per-triplet resource
-  directory or explicit flags.
 * **libc++'s minimum glibc version**, which may set the lowest supported version.
 * **Where the glibc symbol table comes from.** Zig has a tool and data for it; its
   repo is MIT-licensed, but reuse hasn't been checked.
