@@ -148,10 +148,8 @@ the multi-second/tens-of-seconds costs already measured for `std.pcm` and
   time. Not required, but cheap insurance.
 * **Never re-run on the consumer side.** A consumer receives the
   already-extracted `.cppm` as part of the package and compiles it into
-  their own local `.pcm` on first use, cached under `$HOME/.yam/...` —
-  exactly the same "build locally on first use, cache the result" shape
-  already decided for target-triplet resolution (see `toolchains.md`'s
-  "Target resolution (v1)"). That's an ordinary `--precompile` of
+  their own local `.pcm` on first use, cached under `$HOME/.yam/...`.
+  That's an ordinary `--precompile` of
   already-thin source, not extraction — extraction only ever happens once,
   upstream, at the author's publish time.
 

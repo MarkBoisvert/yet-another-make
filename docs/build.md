@@ -148,8 +148,8 @@ project_std = max(project's own std, declared std of each direct dependency)
   C++26 module can't publish with a lower `std`.
 - It's an error only if `project_std` is above what the pinned toolchain supports.
 - Linking projects compiled at different standards is safe: libc++ keeps its ABI
-  stable across `-std` modes, and the package ABI fingerprint (#33) covers everything
-  else.
+  stable across `-std` modes, and the package's full target and ABI fingerprint (#33)
+  cover everything else.
 
 **Why per project.**
 - **Old code isn't forced onto new standards.** Compiling the whole build graph at
@@ -354,6 +354,38 @@ before the source walk (`src/engine/state.rs`). It's a hand-rolled binary format
   `unsafe_code`. Until there's a safe way, run yam inside another build with an
   explicit `-j`.
 
+## Target triplets and glibc version — Proposed (with `--target`)
+
+`yam build --target <triplet>[.<glibc version>]` builds for a target triplet
+installed with `yam target install`; without `--target`, it builds for the host's
+triplet. [toolchains.md](toolchains.md) defines target triplets, full targets and
+glibc versions. The manifest side:
+
+```toml
+[platform.linux-gnu]
+glibc = "2.28"
+
+[platform.macos]
+min-version = "13.0"
+```
+
+* **Optional.** Without it, a build uses the toolchain's default glibc (2.28 today).
+  A project adds it when it needs something newer, or promises an older version.
+* **Per platform**, because the setting means something different on each: a glibc
+  version on Linux (none for musl), the deployment target on macOS, the minimum
+  Windows version. A setting for a platform the build doesn't target is unused.
+* **In `Yam.toml`, committed**, because it's a promise about the project's output,
+  like `std` and `toolchain`. A default target triplet depends on the machine, so it
+  belongs in a local config instead (open in toolchains.md).
+* **`--target` overrides it** for one build: `--target x86_64-linux-gnu.2.31`.
+* **A dependency built for a newer glibc is an error**, not a silent raise as with
+  `std` (toolchains.md, "Relationship to packages").
+* The table's name is open: "target" already means a library or binary. Until
+  `--target` exists, the table is parsed and reserved, like `[dependencies]`.
+
+The full target is part of every compile command, so it's covered by the command
+hash, and the build state records it.
+
 ## Build directory layout — Proposed
 
 ```
@@ -373,6 +405,9 @@ target/
     ├── <bin>                 # the root project's linked executables
     └── lib<name>.a           # project libraries
 ```
+
+A build for a target triplet other than the host's uses `target/<triplet>/<Profile>/`,
+with the same contents, as Cargo does with `target/<triple>/debug`.
 
 Compiled interfaces are named the way Clang's `-fprebuilt-module-path` looks them
 up: `m.pcm` for module `m`, and `m-part.pcm` for its partition `m:part`.
