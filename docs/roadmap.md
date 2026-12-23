@@ -43,6 +43,11 @@ GitHub issue `#N`.
 - **Allocator: mimalloc on every target.** Official Linux release binaries are
   static musl + mimalloc; `cargo install` builds natively and still gets mimalloc
   (#8, #27).
+- **The MVP is M0–M5, fully implemented.** Anything under
+  [After the MVP](#after-the-mvp) waits until those are done.
+- **One manifest.** `Yam.toml` is the only file yam needs to describe a project and
+  its dependencies, and no dependency is declared in two places. This holds for
+  every later feature too.
 - **Portability rule:** use Rust `std` first, then a well-maintained crate, and raw
   OS calls only as a last resort.
 
@@ -451,6 +456,13 @@ Start the #33 design work alongside M2, so it is ready when #28 passes.
 33. **Design: resolve `docs/packages.md` open questions** (packages, design)
     - Covers media type, naming/tags, version ranges, auth, cache, resolver and
       `Yam.lock`. Implementation issues get filed once this closes.
+    - **Leave room for other package sources**, such as conda channels
+      ([After the MVP](#after-the-mvp)), without designing them now. Adding one later
+      shouldn't break existing manifests or lockfiles. To consider:
+      - `[dependencies]` entries as an open set of sources, beyond `version`, `path`
+        and `git`
+      - a source type on every `Yam.lock` entry, rather than assuming an OCI digest
+      - a resolver per source, with the results merged into one lockfile
     - **Requirement — compatibility guarantee:** everything built for the same full
       target links together (`docs/toolchains.md`). A lib built and published by yam
       works when linked into any yam build whose full target accepts it: same
@@ -504,3 +516,23 @@ Start the #33 design work alongside M2, so it is ready when #28 passes.
       and Git.
 35. **`yam iface` preview** (cli)
     - Dispatches to `yam-iface` from the pinned toolchain.
+
+## After the MVP
+
+Directions, not designs: none of these has an issue yet, and none blocks M0–M5. The
+aim is to cover what people use [pixi](https://pixi.sh) for, from a single
+`Yam.toml`, with yam doing the C++ builds itself.
+
+- **Conda channels as a second package source,** next to yam's own packages.
+  - Declared in `Yam.toml` and locked in `Yam.lock`, like any other dependency. The
+    `rattler` crates, which pixi is built on, are the first thing to evaluate.
+  - Every conda binary has to meet the compatibility guarantee (#33). yam links
+    libc++, so a C++ library built against libstdc++ can't be used. Libraries with a
+    C interface and command-line tools are the likely starting point.
+  - To check first: which standard library and glibc version conda-forge's packages
+    are built for on each platform.
+- **Environments:** tools and runtimes a project needs, installed per project and
+  locked.
+- **Multi-language builds:** Rust and Python code in a yam project. yam reads the
+  dependencies in their own `Cargo.toml` or `pyproject.toml` and never asks for them
+  again in `Yam.toml`.
