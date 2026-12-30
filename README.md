@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="https://raw.githubusercontent.com/MarkBoisvert/yet-another-make/main/assets/icon.svg" alt="An orange yam cut into three pieces by a letter Y" width="140">
+</p>
+
 # Yet Another Make (YAM)
 
 A cargo-style package manager and build tool for modern C++.

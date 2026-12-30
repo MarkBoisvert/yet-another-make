@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="A yam cut into three pieces by a letter Y">
+  <g transform="translate(224 294)"><g transform="translate(0 0) rotate(-43) scale(0.92)"><g transform="translate(236 -28) rotate(43) scale(1.0)"><g transform="rotate(-22) scale(0.78)"><path d="M0 -14C-46 -40 -58 -92 0 -160C58 -92 46 -40 0 -14Z" fill="#3f8f3f"/><path d="M0 0V-118" stroke="#2f7033" stroke-width="11" stroke-linecap="round" fill="none"/></g><g transform="rotate(48) scale(0.9)"><path d="M0 -14C-46 -40 -58 -92 0 -160C58 -92 46 -40 0 -14Z" fill="#62b54f"/><path d="M0 0V-118" stroke="#3a7f38" stroke-width="11" stroke-linecap="round" fill="none"/></g></g></g>
+    <clipPath id="yam"><path transform="translate(0 0) rotate(-43) scale(0.92)" d="M-287 26C-247 19 -231 -22 -187 -61C-145 -98 -95 -105 -35 -120C33 -139 111 -139 170 -110C226 -83 261 -37 255 15C249 66 204 91 150 106C94 120 56 142 -8 140C-78 138 -128 123 -176 92C-217 65 -238 34 -287 26Z"/></clipPath><g clip-path="url(#yam)">
+    <path d="M6 0L-594 -346L-600 600L6 600Z" fill="#dd6b31"/>
+    <path d="M6 0L-594 -346L-600 -600L600 -600L606 -346Z" fill="#c7562c"/>
+    <path d="M6 0L606 -346L600 600L6 600Z" fill="#a84426"/>
+    <path d="M-594 -346L6 0L606 -346M6 0V600" fill="none" stroke="#ffd483" stroke-width="54"/></g></g>
+</svg>
