@@ -64,6 +64,9 @@ implemented. Capturing them here so design discussion has a fixed home.
 * **Manifest/media type**: custom OCI artifact `mediaType` for `yam`
   packages (e.g. `application/vnd.yam.package.v1+json` manifest with
   layers), so registries and tooling can identify `yam` artifacts.
+  Toolchains use the artifact type `application/vnd.yam.toolchain.v1` and
+  OCI's standard layer type ([toolchains.md](toolchains.md), "Published
+  format"); packages should follow the same pattern.
 * **Naming & tagging scheme**: how a `Yam.toml` dependency name +
   version maps to an OCI repository path and tag on `ghcr.io` (e.g.
   `ghcr.io/<owner>/<package>:<version>`), and how this generalizes to
