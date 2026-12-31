@@ -439,6 +439,23 @@ open in [packages.md](packages.md), though they should reuse whatever this settl
   `toolchains` repo. A `yam` release has the registry base
   (`ghcr.io/yet-another-make`) compiled in.
 
+### Published format
+
+What `toolchains` pushes and `yam toolchain install` reads:
+
+* **Image index**, `application/vnd.oci.image.index.v1+json`: one entry per host, with
+  the host's OCI platform (`linux/amd64` for Linux x86_64).
+* **One manifest per host**, `application/vnd.oci.image.manifest.v1+json`, with exactly
+  one layer.
+* **The layer is the host's `.tar.zst`**, of type
+  `application/vnd.oci.image.layer.v1.tar+zstd`, so its digest is the tarball's
+  SHA-256. It unpacks to one directory, `<toolchain>/`.
+* **The artifact type** of the index and of each manifest is
+  `application/vnd.yam.toolchain.v1`. It tells a toolchain from other OCI artifacts. A
+  change that an existing `yam` couldn't read gets a new version (`v2`).
+
+These are OCI artifacts, not container images: they can't be run with `docker run`.
+
 ### What a `yam` release pins
 
 * Each `yam` release has one **default toolchain**, compiled into the binary as a
