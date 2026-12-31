@@ -1,21 +1,23 @@
-//! Locating the Clang toolchain a build uses: `clang++`, `clang-scan-deps`, and
-//! libc++'s `std` module sources.
+//! The Clang toolchain a build uses: `clang++`, `clang-scan-deps`, `llvm-ar`, and the
+//! C++ standard library it compiles against.
 //!
-//! `clang++` is looked up in order:
-//! 1. the `YAM_CXX` environment variable, a path or a name on `PATH`;
-//! 2. the toolchain bundled with yam: `../libexec/yam/` next to the binary, or the
-//!    binary's own directory on Windows (see `docs/release.md`);
-//! 3. `PATH`: `clang++`, then versioned names such as `clang++-22`.
+//! A build uses the toolchain its project pins, or else this release's default
+//! ([`installed::DEFAULT`]), as `yam toolchain install` installed it ([`installed`]).
+//! It never uses another one, and never installs anything.
 //!
-//! `clang-scan-deps` is looked up the same way (`YAM_CLANG_SCAN_DEPS`), but first next
-//! to the chosen `clang++`, so both come from the same install. `clang++` must be
-//! Clang 22 or newer, and `clang-scan-deps` must have the same major version.
-//! `llvm-ar` is found next to `clang++` too, falling back to `PATH` and then `ar`.
+//! Hosts that no toolchain is published for yet use a Clang from `PATH` instead:
+//! `clang++`, then versioned names such as `clang++-22`. It must be Clang 22 or newer.
+//! `clang-scan-deps` must have the same major version, and is looked up next to
+//! `clang++` first. So is `llvm-ar`, falling back to `PATH` and then `ar`.
 //!
-//! Discovery runs `clang++` and `clang-scan-deps` (three process spawns), so a build
-//! reuses the last build's result while nothing discovery looked at has changed: see
-//! [`Toolchain::discover_cached`].
+//! Looking on `PATH` runs `clang++` and `clang-scan-deps` (three process spawns), so a
+//! build reuses the last build's result while nothing discovery looked at has changed:
+//! see [`Toolchain::discover_cached`].
 
+pub mod installed;
+mod name;
+pub(crate) mod registry;
+pub(crate) mod runtimes;
 mod std_modules;
 
 use std::env;
@@ -26,16 +28,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::UNIX_EPOCH;
 
+pub use installed::Roots;
+pub use name::{ParseNameError, ToolchainName};
 pub use std_modules::{ModuleSource, StdModules};
 
 /// The oldest Clang major version yam supports.
 pub const MIN_CLANG_MAJOR: u32 = 22;
-
-/// Overrides the `clang++` lookup.
-pub const CXX_ENV: &str = "YAM_CXX";
-
-/// Overrides the `clang-scan-deps` lookup.
-pub const SCAN_DEPS_ENV: &str = "YAM_CLANG_SCAN_DEPS";
 
 /// How many major versions past [`MIN_CLANG_MAJOR`] are tried as versioned names on
 /// `PATH` (`clang++-22` … `clang++-30`).
@@ -49,6 +47,10 @@ pub struct Toolchain {
     /// `llvm-ar`, or `ar` when there's no `llvm-ar`.
     pub ar: PathBuf,
     pub std_modules: StdModules,
+    /// What every compile is passed to use the toolchain's C++ standard library.
+    pub compile_flags: Vec<OsString>,
+    /// What every link is passed for it, after the objects.
+    pub link_flags: Vec<OsString>,
 }
 
 /// One located executable.
@@ -96,41 +98,34 @@ impl fmt::Display for Version {
     }
 }
 
-/// Where to look for tools. [`Search::from_env`] reads the real environment; tests
+/// What to look for and where. [`Search::from_env`] reads the real environment; tests
 /// build one by hand.
 #[derive(Clone, Debug, Default)]
 pub struct Search {
-    pub cxx_override: Option<OsString>,
-    pub scan_deps_override: Option<OsString>,
-    pub bundled_dir: Option<PathBuf>,
+    /// The installed toolchain to use, or `None` to look for a Clang on `path`.
+    pub wanted: Option<ToolchainName>,
+    /// Whether the project pinned [`Self::wanted`].
+    pub pinned: bool,
+    pub roots: Roots,
     pub path: Vec<PathBuf>,
 }
 
 impl Search {
-    /// The overrides, bundled toolchain directory and `PATH` of this process.
+    /// The search a project with this pin makes in this process.
     #[must_use]
-    pub fn from_env() -> Self {
-        let var = |name| env::var_os(name).filter(|value| !value.is_empty());
+    pub fn from_env(pin: Option<ToolchainName>) -> Self {
+        let wanted = pin.or_else(installed::default_name);
+        let path = match wanted {
+            Some(_) => Vec::new(),
+            None => env::var_os("PATH").map_or_default(|path| env::split_paths(&path).collect()),
+        };
         Self {
-            cxx_override: var(CXX_ENV),
-            scan_deps_override: var(SCAN_DEPS_ENV),
-            bundled_dir: env::current_exe()
-                .ok()
-                .map(|exe| fs::canonicalize(&exe).unwrap_or(exe))
-                .and_then(|exe| bundled_dir(&exe)),
-            path: var("PATH").map_or_default(|path| env::split_paths(&path).collect()),
+            wanted,
+            pinned: pin.is_some(),
+            roots: Roots::from_env(),
+            path,
         }
     }
-}
-
-/// The bundled toolchain directory for a `yam` binary at `exe`.
-fn bundled_dir(exe: &Path) -> Option<PathBuf> {
-    let dir = exe.parent()?;
-    Some(if cfg!(windows) {
-        dir.to_path_buf()
-    } else {
-        dir.join("..").join("libexec").join("yam")
-    })
 }
 
 /// A candidate that was found but not used, and why.
@@ -143,12 +138,41 @@ pub struct Rejected {
 /// Why the toolchain couldn't be located.
 #[derive(Debug, thiserror::Error)]
 pub enum ToolchainError {
-    #[error("{var} is set to `{}`, but {reason}", value.display())]
-    Override {
-        var: &'static str,
-        value: PathBuf,
+    #[error("{}", not_installed(*name, *pinned, *any))]
+    NotInstalled {
+        name: ToolchainName,
+        /// Whether the project asked for it, rather than this release of yam.
+        pinned: bool,
+        /// Whether any other toolchain is installed.
+        any: bool,
+    },
+
+    #[error(
+        "target `{triplet}` isn't installed for toolchain `{name}`\n\n\
+         help: run `yam toolchain install {name}` to finish installing it"
+    )]
+    TargetNotInstalled {
+        name: ToolchainName,
+        triplet: String,
+    },
+
+    #[error(
+        "can't use the target installed at `{}`: {reason}\n\n\
+         help: run `yam toolchain remove {name}`, then `yam toolchain install {name}`",
+        dir.display()
+    )]
+    BadTarget {
+        name: ToolchainName,
+        dir: PathBuf,
         reason: String,
     },
+
+    #[error(
+        "toolchain `{name}` has no `{}`\n\n\
+         help: run `yam toolchain remove {name}`, then `yam toolchain install {name}`",
+        path.display()
+    )]
+    Incomplete { name: ToolchainName, path: PathBuf },
 
     #[error("{}", not_found(tool, wanted, rejected, help))]
     NotFound {
@@ -181,6 +205,26 @@ pub enum ToolchainError {
     },
 }
 
+fn not_installed(name: ToolchainName, pinned: bool, any: bool) -> String {
+    if pinned {
+        format!(
+            "toolchain `{name}`, which this project pins, isn't installed\n\n\
+             help: run `yam toolchain install {name}`"
+        )
+    } else if any {
+        format!(
+            "this version of yam uses toolchain `{name}`, which isn't installed\n\n\
+             help: run `yam toolchain install` to install it, or pin an installed one with \
+             `toolchain = \"<toolchain>\"` in `[project]` (see `yam toolchain list`)"
+        )
+    } else {
+        format!(
+            "no toolchain is installed\n\n\
+             help: run `yam toolchain install` to install the default toolchain ({name})"
+        )
+    }
+}
+
 fn not_found(tool: &str, wanted: &str, rejected: &[Rejected], help: &str) -> String {
     let mut message = format!("could not find {tool} ({wanted})");
     if !rejected.is_empty() {
@@ -200,14 +244,15 @@ fn not_found(tool: &str, wanted: &str, rejected: &[Rejected], help: &str) -> Str
 }
 
 impl Toolchain {
-    /// Locate the toolchain for this process's environment.
+    /// Locate the toolchain for a project that pins `pin`, or nothing.
     ///
     /// # Errors
     ///
-    /// Fails if a tool is missing or too old, an override points at nothing usable,
-    /// or libc++'s module sources can't be found.
-    pub fn discover() -> Result<Self, ToolchainError> {
-        Self::discover_in(&Search::from_env())
+    /// Fails if the toolchain isn't installed or is incomplete. On a host with no
+    /// published toolchain, fails if a tool is missing or too old, or libc++'s module
+    /// sources can't be found.
+    pub fn discover(pin: Option<ToolchainName>) -> Result<Self, ToolchainError> {
+        Self::discover_in(&Search::from_env(pin))
     }
 
     /// Like [`Self::discover`], but reuses `cached` (the last build's result) when
@@ -219,8 +264,9 @@ impl Toolchain {
     /// As [`Self::discover`], when the cache doesn't match.
     pub fn discover_cached(
         cached: Option<&Cached>,
+        pin: Option<ToolchainName>,
     ) -> Result<(Self, Option<Cached>), ToolchainError> {
-        let search = Search::from_env();
+        let search = Search::from_env(pin);
         if let Some(cached) = cached
             && cached.fingerprint == fingerprint(&search, &cached.toolchain)
         {
@@ -235,17 +281,39 @@ impl Toolchain {
     }
 
     fn discover_in(search: &Search) -> Result<Self, ToolchainError> {
+        if let Some(name) = search.wanted {
+            return installed::find(&search.roots, name, search.pinned);
+        }
         let cxx = find_cxx(search, &run_version)?;
         let scan_deps = find_scan_deps(search, &cxx, &run_version)?;
         let ar = find_archiver(search, &cxx)?;
         let std_modules = std_modules::locate(&cxx)?;
+        // Link the libc++ that matches the headers, not whichever one the linker finds
+        // first (Homebrew's is outside the default search path).
+        let mut link_flags = vec![OsString::from("-stdlib=libc++")];
+        if let Some(dir) = libcxx_dir(&std_modules) {
+            link_flags.push(format!("-L{}", dir.display()).into());
+            if cfg!(target_os = "macos") {
+                link_flags.push(format!("-Wl,-rpath,{}", dir.display()).into());
+            }
+        }
         Ok(Self {
             cxx,
             scan_deps,
             ar,
             std_modules,
+            compile_flags: vec!["-stdlib=libc++".into()],
+            link_flags,
         })
     }
+}
+
+/// The directory holding libc++ itself: the one with `libc++.modules.json` in it.
+fn libcxx_dir(modules: &StdModules) -> Option<PathBuf> {
+    fs::canonicalize(&modules.manifest)
+        .unwrap_or_else(|_| modules.manifest.clone())
+        .parent()
+        .map(Path::to_path_buf)
 }
 
 /// A discovered toolchain, kept in the build state file, with a fingerprint of
@@ -257,13 +325,16 @@ pub struct Cached {
 }
 
 /// A hash of what discovering `toolchain` under `search` depended on:
-/// - the search itself: the overrides, the bundled directory and `PATH`;
-/// - the modification time of every directory searched, so a tool installed,
+/// - the search itself: the toolchain wanted and where installed ones are, or `PATH`;
+/// - for an installed toolchain, the stat of every file that marks one as installed,
+///   so installing or removing one changes it;
+/// - otherwise, the modification time of every directory searched, so a tool installed,
 ///   removed or relinked there (package managers rename files into place) changes it;
 /// - the stat of each file found, and of the symlink to it, so an upgrade in place
 ///   changes it.
 ///
-/// It costs a few dozen `stat` calls, against three process spawns for discovery.
+/// It costs about 15 `stat` calls for an installed toolchain. On `PATH` it's a few
+/// dozen, against three process spawns for discovery.
 fn fingerprint(search: &Search, toolchain: &Toolchain) -> [u8; 32] {
     let mut hasher = blake3::Hasher::new();
     hasher.update(b"yam-toolchain\0");
@@ -271,20 +342,18 @@ fn fingerprint(search: &Search, toolchain: &Toolchain) -> [u8; 32] {
         hasher.update(&(bytes.len() as u64).to_le_bytes());
         hasher.update(bytes);
     };
-    let os = |value: &Option<OsString>| value.as_ref().map(|v| v.as_encoded_bytes().to_vec());
-    field(&os(&search.cxx_override).unwrap_or_default());
-    field(&os(&search.scan_deps_override).unwrap_or_default());
-    field(&[u8::from(search.bundled_dir.is_some())]);
-
-    let (_, sibling_dirs) = siblings(&toolchain.cxx, "");
-    let dirs = search
-        .bundled_dir
-        .iter()
-        .chain(&search.path)
-        .chain(&sibling_dirs);
-    for dir in dirs {
-        field(dir.as_os_str().as_encoded_bytes());
-        field(&stat_bytes(fs::metadata(dir)));
+    if let Some(name) = search.wanted {
+        field(name.to_string().as_bytes());
+        for marker in search.roots.markers(name) {
+            field(marker.as_os_str().as_encoded_bytes());
+            field(&stat_bytes(fs::metadata(&marker)));
+        }
+    } else {
+        let (_, sibling_dirs) = siblings(&toolchain.cxx, "");
+        for dir in search.path.iter().chain(&sibling_dirs) {
+            field(dir.as_os_str().as_encoded_bytes());
+            field(&stat_bytes(fs::metadata(dir)));
+        }
     }
 
     let modules = &toolchain.std_modules;
@@ -374,37 +443,6 @@ fn first_acceptable(
     None
 }
 
-/// Use the override in `var`: a path, or a name looked up on `PATH`.
-fn from_override(
-    var: &'static str,
-    value: &OsStr,
-    search: &Search,
-    requirement: &Requirement,
-    probe: Probe,
-) -> Result<Tool, ToolchainError> {
-    let error = |reason: String| ToolchainError::Override {
-        var,
-        value: PathBuf::from(value),
-        reason,
-    };
-    let given = Path::new(value);
-    let path = if given.components().count() > 1 || given.is_absolute() {
-        given
-            .is_file()
-            .then(|| given.to_path_buf())
-            .ok_or_else(|| error("that file doesn't exist".into()))?
-    } else {
-        let name = exe(&value.to_string_lossy());
-        search
-            .path
-            .iter()
-            .map(|dir| dir.join(&name))
-            .find(|path| path.is_file())
-            .ok_or_else(|| error("it isn't on PATH".into()))?
-    };
-    check(&path, requirement, probe).map_err(|reason| error(format!("it was skipped: {reason}")))
-}
-
 /// `name` with the platform's executable suffix.
 fn exe(name: &str) -> String {
     let suffix = env::consts::EXE_SUFFIX;
@@ -427,10 +465,6 @@ fn find_cxx(search: &Search, probe: Probe) -> Result<Tool, ToolchainError> {
         describe: format!("{MIN_CLANG_MAJOR} or newer"),
         accepts: &|version| version.major >= MIN_CLANG_MAJOR,
     };
-    if let Some(value) = &search.cxx_override {
-        return from_override(CXX_ENV, value, search, &requirement, probe);
-    }
-
     let names: Vec<String> = std::iter::once(exe("clang++"))
         .chain(
             (MIN_CLANG_MAJOR..=MIN_CLANG_MAJOR + NEWER_MAJORS)
@@ -438,8 +472,7 @@ fn find_cxx(search: &Search, probe: Probe) -> Result<Tool, ToolchainError> {
                 .map(|major| exe(&format!("clang++-{major}"))),
         )
         .collect();
-    let bundled: Vec<PathBuf> = search.bundled_dir.iter().cloned().collect();
-    let candidates = in_dirs(&names[..1], &bundled).chain(in_dirs(&names, &search.path));
+    let candidates = in_dirs(&names, &search.path);
 
     let mut rejected = Vec::new();
     first_acceptable(candidates, &requirement, probe, &mut rejected).ok_or_else(|| {
@@ -447,9 +480,7 @@ fn find_cxx(search: &Search, probe: Probe) -> Result<Tool, ToolchainError> {
             tool: "clang++",
             wanted: format!("Clang {MIN_CLANG_MAJOR} or newer"),
             rejected,
-            help: format!(
-                "install Clang {MIN_CLANG_MAJOR} or newer, or set {CXX_ENV} to its clang++"
-            ),
+            help: format!("install Clang {MIN_CLANG_MAJOR} or newer and put it on PATH"),
         }
     })
 }
@@ -460,19 +491,12 @@ fn find_scan_deps(search: &Search, cxx: &Tool, probe: Probe) -> Result<Tool, Too
         describe: format!("{major}.x to match clang++"),
         accepts: &|version| version.major == major,
     };
-    if let Some(value) = &search.scan_deps_override {
-        return from_override(SCAN_DEPS_ENV, value, search, &requirement, probe);
-    }
-
     let (sibling_names, sibling_dirs) = siblings(cxx, "clang-scan-deps");
     let names = [
         exe(&format!("clang-scan-deps-{major}")),
         exe("clang-scan-deps"),
     ];
-    let bundled: Vec<PathBuf> = search.bundled_dir.iter().cloned().collect();
-    let candidates = in_dirs(&sibling_names, &sibling_dirs)
-        .chain(in_dirs(&names[1..], &bundled))
-        .chain(in_dirs(&names, &search.path));
+    let candidates = in_dirs(&sibling_names, &sibling_dirs).chain(in_dirs(&names, &search.path));
 
     let mut rejected = Vec::new();
     first_acceptable(candidates, &requirement, probe, &mut rejected).ok_or_else(|| {
@@ -482,7 +506,7 @@ fn find_scan_deps(search: &Search, cxx: &Tool, probe: Probe) -> Result<Tool, Too
             rejected,
             help: format!(
                 "install clang-scan-deps for Clang {major} (on Debian/Ubuntu: \
-                 clang-tools-{major}), or set {SCAN_DEPS_ENV} to it"
+                 clang-tools-{major})"
             ),
         }
     })
@@ -519,14 +543,12 @@ fn siblings(cxx: &Tool, tool: &str) -> (Vec<String>, Vec<PathBuf>) {
 }
 
 /// The static-library archiver: `llvm-ar` from the same install as `cxx`, else the
-/// bundled or `PATH` `llvm-ar`, else the system `ar`.
+/// `PATH` `llvm-ar`, else the system `ar`.
 fn find_archiver(search: &Search, cxx: &Tool) -> Result<PathBuf, ToolchainError> {
     let major = cxx.version.major;
     let (sibling_names, sibling_dirs) = siblings(cxx, "llvm-ar");
     let names = [exe(&format!("llvm-ar-{major}")), exe("llvm-ar"), exe("ar")];
-    let bundled: Vec<PathBuf> = search.bundled_dir.iter().cloned().collect();
     in_dirs(&sibling_names, &sibling_dirs)
-        .chain(in_dirs(&names[1..2], &bundled))
         .chain(in_dirs(&names, &search.path))
         .find(|path| path.is_file())
         .ok_or_else(|| ToolchainError::NotFound {
@@ -613,56 +635,6 @@ mod tests {
     }
 
     #[test]
-    fn bundled_toolchain_comes_before_path() {
-        let temp = tempdir().unwrap();
-        let bundled = tool(&temp.path().join("libexec"), "clang++", "22.1.8");
-        tool(&temp.path().join("bin"), "clang++", "22.1.8");
-        let mut search = search(&[&temp.path().join("bin")]);
-        search.bundled_dir = Some(temp.path().join("libexec"));
-        assert_eq!(cxx(&search).unwrap().path, bundled);
-    }
-
-    #[test]
-    fn bundled_dir_follows_the_release_layout() {
-        let exe = Path::new("root").join("bin").join("yam");
-        let expected = if cfg!(windows) {
-            Path::new("root").join("bin")
-        } else {
-            Path::new("root").join("bin/../libexec/yam")
-        };
-        assert_eq!(bundled_dir(&exe), Some(expected));
-    }
-
-    #[test]
-    fn override_wins_and_is_checked() {
-        let temp = tempdir().unwrap();
-        let bin = temp.path().join("bin");
-        tool(&bin, "clang++", "22.1.8");
-        let custom = tool(&temp.path().join("custom"), "my-clang", "23.1.0");
-
-        let mut search = search(&[&bin]);
-        search.cxx_override = Some(custom.clone().into());
-        assert_eq!(cxx(&search).unwrap().path, custom);
-
-        search.cxx_override = Some(exe("clang++").into());
-        assert_eq!(cxx(&search).unwrap().path, bin.join(exe("clang++")));
-
-        search.cxx_override = Some(temp.path().join("missing").into());
-        let err = cxx(&search).unwrap_err().to_string();
-        assert!(err.starts_with("YAM_CXX is set to"), "{err}");
-        assert!(err.ends_with("that file doesn't exist"), "{err}");
-
-        search.cxx_override = Some("no-such-clang".into());
-        let err = cxx(&search).unwrap_err().to_string();
-        assert!(err.ends_with("it isn't on PATH"), "{err}");
-
-        let old = tool(&temp.path().join("old"), "clang++", "18.1.3");
-        search.cxx_override = Some(old.into());
-        let err = cxx(&search).unwrap_err().to_string();
-        assert!(err.ends_with("version 18.1.3, need 22 or newer"), "{err}");
-    }
-
-    #[test]
     fn missing_clang_is_actionable() {
         let temp = tempdir().unwrap();
         let old = tool(temp.path(), "clang++", "18.1.3");
@@ -671,8 +643,8 @@ mod tests {
             err,
             format!(
                 "could not find clang++ (Clang 22 or newer)\n\n  skipped `{}`: version \
-                 18.1.3, need 22 or newer\n\nhelp: install Clang 22 or newer, or set \
-                 YAM_CXX to its clang++",
+                 18.1.3, need 22 or newer\n\nhelp: install Clang 22 or newer and put \
+                 it on PATH",
                 old.display()
             )
         );
@@ -768,6 +740,8 @@ mod tests {
                 },
                 std_compat: None,
             },
+            compile_flags: Vec::new(),
+            link_flags: Vec::new(),
         };
         (search, toolchain)
     }
@@ -801,13 +775,7 @@ mod tests {
             assert_ne!(fingerprint(&search, &toolchain), settled);
         }
 
-        // A different override or `PATH`.
-        let mut overridden = search.clone();
-        overridden.cxx_override = Some("clang++".into());
-        assert_ne!(
-            fingerprint(&overridden, &toolchain),
-            fingerprint(&search, &toolchain)
-        );
+        // A different `PATH`.
         let mut shorter = search.clone();
         shorter.path.pop();
         assert_ne!(
@@ -816,21 +784,55 @@ mod tests {
         );
     }
 
+    #[test]
+    fn the_fingerprint_follows_what_is_installed() {
+        use installed::tests::{fake_target, fake_toolchain, name};
+        let temp = tempdir().unwrap();
+        let (n, other) = (name("llvm-23.1.6-1"), name("llvm-23.1.6-2"));
+        let search = Search {
+            wanted: Some(n),
+            roots: Roots {
+                user: Some(temp.path().join("home")),
+                exe_dir: Some(temp.path().join("app")),
+            },
+            ..Search::default()
+        };
+        let install = |n: ToolchainName| {
+            let target = search.roots.user_targets(n).unwrap();
+            fake_toolchain(&search.roots.user_toolchain(n).unwrap(), &n.to_string());
+            fake_target(&target.join(installed::host_triplet()), &n.to_string());
+        };
+        install(n);
+        let toolchain = Toolchain::discover_in(&search).unwrap();
+        let first = fingerprint(&search, &toolchain);
+
+        // Another toolchain doesn't matter, unless it's the one wanted.
+        install(other);
+        assert_eq!(fingerprint(&search, &toolchain), first);
+        let mut pinned = search.clone();
+        pinned.wanted = Some(other);
+        assert_ne!(fingerprint(&pinned, &toolchain), first);
+
+        fs::remove_dir_all(search.roots.user_targets(n).unwrap()).unwrap();
+        assert_ne!(fingerprint(&search, &toolchain), first);
+        assert!(Toolchain::discover_in(&search).is_err());
+    }
+
     /// A second build reuses the cached toolchain, and a stale cache is replaced.
     #[test]
     fn discovery_reuses_a_matching_cache() {
-        let Ok((toolchain, Some(cached))) = Toolchain::discover_cached(None) else {
+        let Ok((toolchain, Some(cached))) = Toolchain::discover_cached(None, None) else {
             return;
         };
         assert_eq!(cached.toolchain, toolchain);
-        let (again, none) = Toolchain::discover_cached(Some(&cached)).unwrap();
+        let (again, none) = Toolchain::discover_cached(Some(&cached), None).unwrap();
         assert_eq!((again, none), (toolchain.clone(), None));
 
         let stale = Cached {
             fingerprint: [0; 32],
             toolchain: toolchain.clone(),
         };
-        let (_, replaced) = Toolchain::discover_cached(Some(&stale)).unwrap();
+        let (_, replaced) = Toolchain::discover_cached(Some(&stale), None).unwrap();
         assert_eq!(replaced, Some(cached));
     }
 
@@ -846,7 +848,7 @@ mod tests {
     /// only skips the test.
     #[test]
     fn discovers_the_installed_toolchain() {
-        match Toolchain::discover() {
+        match Toolchain::discover(None) {
             Ok(toolchain) => {
                 eprintln!("{toolchain:#?}");
                 assert!(toolchain.cxx.version.major >= MIN_CLANG_MAJOR);

@@ -40,17 +40,19 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      # Toolchain discovery's test (src/toolchain) must find Clang 22, clang-scan-deps
-      # and libc++'s std module sources on Linux and macOS when CI is set. Windows has
-      # no libc++ yet, so there it may skip. Each OS uses its native package source,
-      # which is far smaller than LLVM's ~2 GB release tarballs.
-      - name: Install Clang 22 (Linux)
+      # Toolchain discovery's test (src/toolchain) must find a toolchain with libc++'s std
+      # module sources on Linux and macOS when CI is set. Windows has no libc++ yet, so
+      # there it may skip. Linux uses the default toolchain, installed the way a user
+      # does it. The others have no published toolchain yet, so they use Clang from
+      # their native package source, which is far smaller than LLVM's ~2 GB release
+      # tarballs.
+      - name: Install the default toolchain (Linux)
         if: runner.os == 'Linux'
         run: |
-          wget -qO llvm.sh https://apt.llvm.org/llvm.sh
-          sudo bash llvm.sh 22
-          sudo apt-get install -y clang-tools-22 libc++-22-dev libc++abi-22-dev ninja-build
-          echo /usr/lib/llvm-22/bin >> "$GITHUB_PATH"
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          cargo run --locked -- toolchain install
+          cargo run --locked -- toolchain list
       - name: Install Clang 22 (macOS)
         if: runner.os == 'macOS'
         run: |
@@ -63,6 +65,7 @@ jobs:
           choco upgrade llvm --version=22.1.8 --allow-downgrade -y --no-progress
           echo "C:\Program Files\LLVM\bin" >> $env:GITHUB_PATH
       - name: Check Clang version
+        if: runner.os != 'Linux'
         shell: bash
         run: |
           version="$(clang++ --version)"

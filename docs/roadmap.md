@@ -421,21 +421,24 @@ Acceptance criteria quote the C++ prototype's behavior, which becomes the first 
 
 ## M3 — Toolchain management
 
-30. **`yam toolchain install <toolchain>` / `yam toolchain update`** (toolchain)
-    - The versioning/tagging scheme is decided (`docs/toolchains.md`, "Versioning and
-      tagging"). Still `blocked` on a published toolchain: the
-      `yet-another-make/toolchains` repository exists but hasn't published one.
-    - With no `<toolchain>`, `yam toolchain install` installs the release's default
-      toolchain. A build with no toolchain recommends that command (#9,
+30. **`yam toolchain install` / `list` / `remove`** (toolchain)
+    - With no `<toolchain>`, `install` installs the release's default toolchain,
+      `llvm-23.1.6-1` today. A build with no toolchain recommends that command (#9,
       `docs/release.md`).
-    - It also installs the host's target triplet for the new toolchain (#31).
-    - `yam toolchain update`: decide whether it looks for newer `<build>`s, and whether
-      it offers to rebuild the target triplets installed for the previous toolchain.
+    - It also builds the host's target triplet with the new toolchain, from its recipe
+      (part of #31).
+    - **Decided:** a build uses the project's pin (`toolchain` in `[project]`) or the
+      release's default, never another installed one; `YAM_CXX` and
+      `YAM_CLANG_SCAN_DEPS` are gone; `yam toolchain update` is left out for now
+      (`docs/toolchains.md`).
+    - Until a host has a published toolchain (macOS, Windows, Linux aarch64), it keeps
+      using Clang from `PATH`.
 31. **`yam target install <triplet>` / `list` / `remove`** (toolchain)
     - Builds a target triplet's runtimes (libc++, libc++abi, libunwind, compiler-rt)
       locally from the toolchain's sources and recipes, with yam's own engine, into
       `$HOME/.yam/targets/<toolchain>/<triplet>/`. Never downloads, and a build
       never runs it (`docs/toolchains.md`, "Target triplets are built locally").
+    - The recipe builder itself, and the host's triplet, came with #30.
     - An optional glibc version (`aarch64-linux-gnu.2.28`) is checked against the
       toolchain's range. One install serves every supported glibc version.
     - glibc link stubs are generated on first use per version and cached.

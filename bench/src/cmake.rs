@@ -1,6 +1,7 @@
 //! Configuring the CMake + ninja side of a benchmark project with the same compiler
 //! and libc++ that yam uses.
 
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -38,7 +39,7 @@ const IMPORT_STD_STABLE_CMAKE: (u32, u32) = (4, 5);
 /// given), or configuring fails.
 pub fn configure(dir: &Path, release: bool, gate: Option<&str>) -> Result<PathBuf> {
     let meta = project::load(dir)?;
-    let toolchain = Toolchain::discover()?;
+    let toolchain = Toolchain::discover(None)?;
     let build = dir.join(BUILD_DIR);
 
     let mut command = Command::new("cmake");
@@ -56,20 +57,16 @@ pub fn configure(dir: &Path, release: bool, gate: Option<&str>) -> Result<PathBu
             "-DCMAKE_CXX_COMPILER={}",
             toolchain.cxx.path.display()
         ))
-        .arg("-DCMAKE_CXX_FLAGS=-stdlib=libc++");
-
-    // Link the libc++ next to the modules manifest, as `yam build` does.
-    if let Some(libcxx) = fs::canonicalize(&toolchain.std_modules.manifest)
-        .ok()
-        .and_then(|path| path.parent().map(Path::to_path_buf))
-    {
-        let flags = if cfg!(target_os = "macos") {
-            format!("-L{0} -Wl,-rpath,{0}", libcxx.display())
-        } else {
-            format!("-L{}", libcxx.display())
-        };
-        command.arg(format!("-DCMAKE_EXE_LINKER_FLAGS={flags}"));
-    }
+        .arg(format!(
+            "-DCMAKE_CXX_FLAGS={}",
+            joined(&toolchain.compile_flags)
+        ))
+        // After the objects, as `yam build` passes them: static libraries only satisfy
+        // what comes before them.
+        .arg(format!(
+            "-DCMAKE_CXX_STANDARD_LIBRARIES={}",
+            joined(&toolchain.link_flags)
+        ));
 
     if meta.style == Style::Modules {
         let version = cmake_version()?;
@@ -107,6 +104,12 @@ pub fn configure(dir: &Path, release: bool, gate: Option<&str>) -> Result<PathBu
         bail!("cmake configure failed for `{}`", dir.display());
     }
     Ok(build)
+}
+
+/// Flags as one space-separated string, the way CMake variables hold them.
+fn joined(flags: &[OsString]) -> String {
+    let flags: Vec<_> = flags.iter().map(|flag| flag.to_string_lossy()).collect();
+    flags.join(" ")
 }
 
 /// `major.minor` from `cmake --version`.
@@ -218,7 +221,7 @@ mod tests {
     fn generated_projects_build_with_cmake() {
         let have = |tool: &str| Command::new(tool).arg("--version").output().is_ok();
         let required = std::env::var_os("CI").is_some() && !cfg!(windows);
-        if !(have("cmake") && have("ninja") && Toolchain::discover().is_ok()) {
+        if !(have("cmake") && have("ninja") && Toolchain::discover(None).is_ok()) {
             assert!(!required, "CI needs cmake, ninja and the toolchain");
             eprintln!("skipping: cmake, ninja or the toolchain is missing");
             return;
@@ -255,7 +258,7 @@ mod tests {
     /// styles print the same total, since they share one dependency graph.
     #[test]
     fn generated_projects_build_with_yam() {
-        if Toolchain::discover().is_err() {
+        if Toolchain::discover(None).is_err() {
             let required = std::env::var_os("CI").is_some() && !cfg!(windows);
             assert!(!required, "CI needs the toolchain");
             eprintln!("skipping: the toolchain is missing");

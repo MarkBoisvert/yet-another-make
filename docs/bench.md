@@ -246,6 +246,31 @@ runs:
 - **What's left:** `stat` calls, which cost the same with either C library, and
   setting up the memory a no-op build needs.
 
+### Installed toolchains (#30)
+
+A build now uses an installed toolchain rather than one from `PATH`, so it checks other
+files, and the binary grew from 3.8 to 8.0 MB (musl), most of it TLS for
+`yam toolchain install`. No-op builds of 1,000 units with `main` (7313d5f) and with this
+change, each with its own copy of the project:
+
+| Style | C library | main | #30 |
+|---|---|---|---|
+| modules | musl | 10.96 ms | 11.07 ms |
+| modules | glibc | 10.18 ms | 10.13 ms |
+| legacy | musl | 8.04 ms | 8.31 ms |
+| legacy | glibc | 7.69 ms | 7.85 ms |
+
+- **How:** `hyperfine -N -w 10 -r 40`, all four binaries of a style in one invocation,
+  median of three rounds' medians, load under 2. Standard deviations were 0.2–0.7 ms.
+- **Legacy on musl is up to 0.3 ms slower.** Three more rounds of 100 runs, in the
+  opposite order, gave +0.28, +0.31 and −0.02 ms. Starting the larger binary accounts for
+  0.08 ms of it (`yam --version`: 0.49 → 0.57 ms). The rest wasn't tracked down.
+- **Rustls's `ring` backend would make the binary 5.8 MB,** but rustls has deprecated it.
+- **Every scenario rebuilds the same files as before:** `touch`, `leaf-impl`,
+  `leaf-iface`, `impl-1pct`, `mid-iface` and `add-unit` compiled the same counts in both
+  styles. Their times aren't comparable: `main` used Homebrew's Clang 23.1.7 and this
+  change `llvm-23.1.6-1`.
+
 ## Edit builds against `cmake --build` (#28)
 
 A first pass of every scenario at 100 units (one round of 5 runs, static musl) had

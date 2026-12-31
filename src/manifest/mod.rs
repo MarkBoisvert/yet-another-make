@@ -12,6 +12,8 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
+use crate::toolchain::{ParseNameError, ToolchainName};
+
 pub use cpp_std::{CppStd, ParseCppStdError};
 pub use sources::{DirCache, GlobError, GlobList, Listing, SourceTree, slash_path};
 pub use targets::{Target, TargetKind, resolve_targets};
@@ -49,6 +51,8 @@ pub struct Project {
     pub version: String,
     /// The minimum C++ standard the project's code and public interface need.
     pub std: CppStd,
+    /// The exact toolchain the project builds with, instead of yam's default.
+    pub toolchain: Option<ToolchainName>,
 }
 
 /// A `[lib]` or `[[bin]]` table. Every field is optional except a binary's `name`;
@@ -116,6 +120,9 @@ pub enum ManifestError {
     #[error("invalid 'project.std': {0}")]
     InvalidStd(#[from] ParseCppStdError),
 
+    #[error("invalid 'project.toolchain': {0}")]
+    InvalidToolchain(#[from] ParseNameError),
+
     #[error(
         "no targets found in '{}': add src/main.cpp, src/lib.cppm or src/lib.cpp, \
          or declare [lib] or [[bin]] in {MANIFEST_FILE_NAME}",
@@ -137,7 +144,7 @@ impl Manifest {
     /// # Errors
     ///
     /// Fails on invalid TOML, a missing `project.name` or `[[bin]]` `name`, or an
-    /// unknown `project.std`.
+    /// unknown `project.std` or malformed `project.toolchain`.
     pub fn from_toml_str(text: &str) -> Result<Self, ManifestError> {
         let mut unused_keys = Vec::new();
         let raw: RawManifest =
@@ -159,6 +166,7 @@ impl Manifest {
             Some(value) => value.parse()?,
             None => CppStd::DEFAULT,
         };
+        let toolchain = project.toolchain.map(|name| name.parse()).transpose()?;
 
         if let Some(index) = raw.bin.iter().position(|bin| bin.name.is_none()) {
             return Err(ManifestError::MissingField(format!("bin[{index}].name")));
@@ -180,7 +188,12 @@ impl Manifest {
             .collect();
 
         Ok(Self {
-            project: Project { name, version, std },
+            project: Project {
+                name,
+                version,
+                std,
+                toolchain,
+            },
             lib: raw.lib,
             bins: raw.bin,
             dependencies,
@@ -250,6 +263,7 @@ struct RawProject {
     name: Option<String>,
     version: Option<String>,
     std: Option<String>,
+    toolchain: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -280,6 +294,7 @@ mod tests {
                 name: "hello".into(),
                 version: "0.1.0".into(),
                 std: CppStd::Cpp26,
+                toolchain: None,
             }
         );
         assert_eq!(manifest.lib, None);
@@ -309,6 +324,18 @@ mod tests {
             parse_err("[project]\nname = \"x\"\nstd = \"c++98\"\n"),
             "invalid 'project.std': invalid std 'c++98'; expected one of: c++11, c++14, \
              c++17, c++20, c++23, c++26"
+        );
+    }
+
+    #[test]
+    fn reads_the_toolchain_pin() {
+        let text = |pin: &str| format!("[project]\nname = \"x\"\ntoolchain = \"{pin}\"\n");
+        let pin = parse(&text("llvm-23.1.6-1")).project.toolchain.unwrap();
+        assert_eq!(pin.to_string(), "llvm-23.1.6-1");
+        assert_eq!(
+            parse_err(&text("23.1.6")),
+            "invalid 'project.toolchain': `23.1.6` isn't a toolchain name; they look like \
+             `llvm-23.1.6-1`"
         );
     }
 

@@ -21,6 +21,7 @@
 //!   outdated one is discarded with the reason, and the build starts over.
 
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
@@ -38,7 +39,7 @@ use crate::toolchain::{self, ModuleSource, StdModules, Tool, Toolchain, Version}
 const SNAPSHOT_MAGIC: &[u8; 8] = b"YAMSTATE";
 const JOURNAL_MAGIC: &[u8; 8] = b"YAMJOURN";
 /// Bumped whenever the layout of either file changes.
-const FORMAT_VERSION: u32 = 3;
+const FORMAT_VERSION: u32 = 4;
 const YAM_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// How many bytes of a record's blake3 hash the journal keeps as its checksum.
 const RECORD_CHECK: usize = 8;
@@ -492,6 +493,12 @@ fn write_toolchain(w: &mut Writer, cached: &toolchain::Cached) {
         }
         None => w.u8(0),
     }
+    for flags in [&toolchain.compile_flags, &toolchain.link_flags] {
+        w.len(flags.len());
+        for flag in flags {
+            w.str(&flag.to_string_lossy());
+        }
+    }
 }
 
 /// A string written inline: its length, then its bytes.
@@ -728,6 +735,11 @@ impl<'a> Body<'a> {
         })
     }
 
+    fn flags(&mut self) -> Option<Vec<OsString>> {
+        let count = self.reader.len()?;
+        (0..count).map(|_| self.str().map(OsString::from)).collect()
+    }
+
     fn toolchain(&mut self) -> Option<toolchain::Cached> {
         let fingerprint = self.reader.hash()?;
         let cxx = self.tool()?;
@@ -740,6 +752,8 @@ impl<'a> Body<'a> {
             1 => Some(self.module()?),
             _ => return None,
         };
+        let compile_flags = self.flags()?;
+        let link_flags = self.flags()?;
         Some(toolchain::Cached {
             fingerprint,
             toolchain: Toolchain {
@@ -751,6 +765,8 @@ impl<'a> Body<'a> {
                     std,
                     std_compat,
                 },
+                compile_flags,
+                link_flags,
             },
         })
     }
@@ -1026,6 +1042,8 @@ mod tests {
                     std: module("/llvm/share/libc++/v1/std.cppm"),
                     std_compat: Some(module("/llvm/share/libc++/v1/std.compat.cppm")),
                 },
+                compile_flags: vec!["-resource-dir=/llvm/rt".into(), "-nostdinc++".into()],
+                link_flags: vec!["-lc++".into()],
             },
         }
     }

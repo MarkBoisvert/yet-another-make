@@ -135,7 +135,8 @@ pub fn run(args: &BuildArgs) -> Result<()> {
     // What can be checked without a toolchain is checked first, so a missing or
     // incomplete toolchain doesn't hide a mistake in the project.
     let selected = select_files(&root, &targets, &tree)?;
-    let (toolchain, discovered) = Toolchain::discover_cached(caches.state.toolchain())?;
+    let (toolchain, discovered) =
+        Toolchain::discover_cached(caches.state.toolchain(), manifest.project.toolchain)?;
     if let Some(discovered) = discovered {
         caches.state.set_toolchain(discovered);
     }
@@ -836,7 +837,7 @@ impl Builder<'_> {
         let mut command = Command::new(&self.toolchain.cxx.path);
         command
             .arg(format!("-std={}", self.std.as_str()))
-            .arg("-stdlib=libc++")
+            .args(&self.toolchain.compile_flags)
             .args(self.profile.flags());
         command
     }
@@ -1206,8 +1207,8 @@ impl Builder<'_> {
         let mut args: Vec<OsString> = vec![
             self.toolchain.cxx.path.clone().into_os_string(),
             format!("-std={}", self.std.as_str()).into(),
-            "-stdlib=libc++".into(),
         ];
+        args.extend(self.toolchain.compile_flags.iter().cloned());
         args.extend(self.profile.flags().iter().map(OsString::from));
         if let Some(std) = std {
             args.push(format!("-fmodule-file=std={}", std.pcm.path.display()).into());
@@ -1500,22 +1501,14 @@ impl Builder<'_> {
                 }
             }
         }
-        // Link against the libc++ that matches the headers, not whichever one the
-        // linker finds first (Homebrew's lives outside the default search path).
-        if let Some(dir) = libcxx_dir(self.toolchain) {
-            after.push(format!("-L{}", dir.display()).into());
-            if cfg!(target_os = "macos") {
-                after.push(format!("-Wl,-rpath,{}", dir.display()).into());
-            }
-        }
+        after.extend(self.toolchain.link_flags.iter().cloned());
         after.push("-o".into());
         after.push(executable.clone().into_os_string());
 
-        let before = OsString::from("-stdlib=libc++");
         let command = CommandHash::new(
             &self.tools(),
             std::iter::once(self.toolchain.cxx.path.as_os_str())
-                .chain([before.as_os_str(), OsStr::new(OBJECTS)])
+                .chain([OsStr::new(OBJECTS)])
                 .chain(after.iter().map(OsString::as_os_str)),
         );
         let fresh = {
@@ -1535,7 +1528,6 @@ impl Builder<'_> {
         let mut inputs = objects.clone();
         inputs.extend(libraries);
         let mut link = Command::new(&self.toolchain.cxx.path);
-        link.arg(&before);
         self.add_files(&mut link, &objects, &target.name)?;
         link.args(&after);
         Ok(Some(Job {
@@ -1686,15 +1678,6 @@ fn could_not(verb: &str, target: &Target) -> String {
     )
 }
 
-/// The directory holding libc++ itself: the one with `libc++.modules.json` in it.
-fn libcxx_dir(toolchain: &Toolchain) -> Option<PathBuf> {
-    let manifest = &toolchain.std_modules.manifest;
-    fs::canonicalize(manifest)
-        .unwrap_or_else(|_| manifest.clone())
-        .parent()
-        .map(Path::to_path_buf)
-}
-
 /// A file's path, size and modification time, so a replaced file looks different.
 fn identity(path: &Path) -> String {
     let meta = fs::metadata(path).ok();
@@ -1763,7 +1746,7 @@ mod tests {
     /// Whether a real toolchain is available. CI installs one on Linux and macOS, so
     /// there a missing toolchain fails the test; elsewhere it skips it.
     fn have_toolchain() -> bool {
-        match Toolchain::discover() {
+        match Toolchain::discover(None) {
             Ok(_) => true,
             Err(err) if std::env::var_os("CI").is_some() && !cfg!(windows) => {
                 panic!("toolchain discovery failed in CI: {err}")
@@ -2358,7 +2341,7 @@ mod tests {
         if !have_toolchain() {
             return;
         }
-        let toolchain = Toolchain::discover().unwrap();
+        let toolchain = Toolchain::discover(None).unwrap();
         let temp = tempdir().unwrap();
         let dir = temp.path().join("port");
 
@@ -2369,7 +2352,8 @@ mod tests {
         );
         let vendor = dir.join("vendor");
         let status = Command::new(&toolchain.cxx.path)
-            .args(["-stdlib=libc++", "-c"])
+            .args(&toolchain.compile_flags)
+            .arg("-c")
             .arg(vendor.join("acme.cpp"))
             .arg("-o")
             .arg(vendor.join("acme.o"))

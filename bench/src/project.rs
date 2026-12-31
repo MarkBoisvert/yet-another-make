@@ -415,6 +415,7 @@ fn yam_toml(meta: &Meta) -> String {
             name: "bench".into(),
             version: "0.1.0".into(),
             std: meta.style.std(),
+            toolchain: None,
         },
         lib: Some(TargetSpec {
             name: Some("units".into()),

@@ -90,7 +90,7 @@ $HOME/
                 └── 2.28/               # glibc link stubs, generated on first use; shared by all toolchains
 ```
 
-`yam toolchain install <toolchain>` / `yam toolchain update` fetches a toolchain
+`yam toolchain install <toolchain>` fetches a toolchain
 artifact (`ghcr.io/yet-another-make/toolchains`) for the current host platform (see
 [toolchains.md](toolchains.md)) into this directory, and installs the host's target
 triplet for it. Installed target triplets are kept per toolchain version, so
@@ -211,14 +211,13 @@ host's target triplet too.**
   toolchain into `$HOME/.yam/toolchain/<toolchain>/` (or
   `%LOCALAPPDATA%\YAM\toolchain\<toolchain>\`), and later builds find it in tier 1.
   Each `yam` release pins its default as a version and digest
-  ([toolchains.md](toolchains.md)'s "What a `yam` release pins"). Whether `YAM_CXX` stays as an
-  explicit escape hatch to a system Clang is decided with #30 and #32.
+  ([toolchains.md](toolchains.md)'s "What a `yam` release pins").
 * **Host target triplet: installed with the toolchain.** `yam toolchain install`
   builds the host's runtimes with the new toolchain and installs them under
   `$HOME/.yam/targets/<toolchain>/<triplet>/` (or the `%LOCALAPPDATA%` equivalent), so
   native builds need nothing else. This needs no network beyond the toolchain
-  download: the toolchain carries the sources. It takes time once (libc++ was
-  estimated at ~20-30s, plus compiler-rt; not measured). Other target triplets are
+  download: the toolchain carries the sources. It takes time once: the whole command
+  took 18.6 s for `llvm-23.1.6-1` on 12 CPUs, download included (one run). Other target triplets are
   added with `yam target install <triplet>`, and a build that needs one that isn't
   installed stops with a `help:` naming that command.
 
@@ -228,14 +227,14 @@ says so. The question stays open for the bundled channels.
 
 **Upgrading and removing.** `cargo install` (or `cargo binstall`) replaces only the
 binary. Toolchains and installed target triplets in user space are kept across `yam` upgrades. If the
-new release pins a different default toolchain, builds keep using an installed one
-until the user runs `yam toolchain install` or `yam toolchain update`; how a build
-reports that a newer default exists is part of #30. `cargo uninstall yet-another-make` removes only the binary as well, so
+new release pins a different default toolchain, a project without a pin of its own stops
+with a `help:` to run `yam toolchain install`, so a `yam` version always means the same
+compiler ([toolchains.md](toolchains.md), "Which toolchain a build uses"). The old
+toolchain stays until `yam toolchain remove`. `cargo uninstall yet-another-make` removes only the binary as well, so
 removing `$HOME/.yam/` (or `%LOCALAPPDATA%\YAM\`) is a separate, manual step.
 
-**Until M3 (#30, #32).** `yam` doesn't install toolchains yet. Every channel uses the
-system Clang found through `YAM_CXX` or `PATH`, as the README's Requirements section
-describes.
+**Hosts without a published toolchain.** Only Linux x86_64 has one so far. Elsewhere
+every channel uses a Clang from `PATH`, as the README's Requirements section describes.
 
 ### 3. Snap Packaging Restrictions
 
