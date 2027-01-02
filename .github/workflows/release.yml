@@ -34,9 +34,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      # libgit2-sys and mimalloc compile C, so a musl build needs musl's C compiler.
-      # Each Linux target builds on a runner of its own architecture, so no cross
-      # toolchain is needed.
+      # libgit2-sys, mimalloc, aws-lc-sys and zstd-sys compile C, so a musl build needs
+      # musl's C compiler. Each Linux target builds on a runner of its own architecture,
+      # so no cross toolchain is needed.
       - name: Install musl tools
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y musl-tools

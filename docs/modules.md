@@ -30,7 +30,7 @@ Two simpler-looking alternatives were considered and rejected:
   idea already rejected for `std.pcm` (see `toolchains.md`), for the same
   reason: a `.pcm`'s BMI format isn't stable across Clang versions or
   compile flags, so a cache keyed at anything less than exact-invocation
-  granularity degrades over time as `yam toolchain update` moves the
+  granularity degrades over time as `yam toolchain install` moves the
   ecosystem's Clang version forward — published packages effectively stop
   matching shortly after publish, and the fallback path still needs a
   from-source compile that hits the exact duplicate-symbol problem above.

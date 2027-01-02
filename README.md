@@ -14,7 +14,7 @@ and a single config file.
 
 > **Status: early development.** `yam` builds single projects today, with
 > C++20 modules or legacy headers, and it beats CMake + ninja on the
-> [benchmarks](https://github.com/MarkBoisvert/yet-another-make/blob/main/docs/bench.md). Dependencies, packages and managed toolchains
+> [benchmarks](https://github.com/MarkBoisvert/yet-another-make/blob/main/docs/bench.md). Dependencies and packages
 > aren't implemented yet; see the
 > [roadmap](https://github.com/MarkBoisvert/yet-another-make/blob/main/docs/roadmap.md).
 
@@ -52,6 +52,8 @@ YAM's goal is to collapse that stack:
   (`--release`, `-j`, `--keep-going`). It rebuilds only what changed, by
   content hash, so a no-op build of 10,000 units takes about 0.1–0.2 s.
 - `yam clean` removes the build directory.
+- `yam toolchain install` installs the Clang toolchain that builds use (Linux x86_64 so
+  far).
 
 Dependencies (`[dependencies]` in `Yam.toml`) are parsed but not built yet.
 
@@ -64,15 +66,28 @@ environment variable. Built-in commands always take precedence.
 
 ## Requirements
 
-`yam` uses the Clang on your system until it can install its own toolchain:
+**Linux x86_64:** `yam` installs its own Clang toolchain, once:
 
-- **Clang 22 or newer**, with `clang-scan-deps` of the same version and libc++
-  (including its `std` module sources, for `import std`).
-- `yam` finds `clang++` on `PATH` (also as `clang++-22` and later), or where
-  `YAM_CXX` points. `YAM_CLANG_SCAN_DEPS` overrides `clang-scan-deps` the same
-  way.
-- Linux and macOS are tested in CI. On Windows, `yam` runs, but building needs
-  a Clang with libc++, which the usual Windows LLVM installers don't include.
+```sh
+yam toolchain install
+```
+
+That downloads about 105 MB and builds libc++ for your machine (19 s in all on a 12-CPU
+laptop). It needs glibc's headers (`libc6-dev` on Debian and Ubuntu,
+`glibc-devel` on Fedora and RHEL). Everything goes in `~/.yam`, about 410 MB.
+
+A project can pin the exact toolchain it builds with, with `toolchain =
+"llvm-23.1.6-1"` in `[project]`. Otherwise it uses the default of the `yam` you run.
+`yam toolchain list` and `yam toolchain remove` manage the installed ones.
+
+**Everywhere else,** `yam` uses the Clang on your `PATH` until there's a toolchain for
+your platform:
+
+- **Clang 22 or newer** (also found as `clang++-22` and later), with
+  `clang-scan-deps` of the same version and libc++ (including its `std` module
+  sources, for `import std`).
+- macOS is tested in CI. On Windows, `yam` runs, but building needs a Clang with
+  libc++, which the usual Windows LLVM installers don't include.
 
 ## Installing
 

@@ -13,7 +13,7 @@ use yet_another_make::toolchain::Toolchain;
 /// Whether a real toolchain is available. CI installs one on Linux and macOS, so
 /// there a missing toolchain fails the test; elsewhere it skips it.
 fn have_toolchain() -> bool {
-    match Toolchain::discover() {
+    match Toolchain::discover(None) {
         Ok(_) => true,
         Err(err) if std::env::var_os("CI").is_some() && !cfg!(windows) => {
             panic!("toolchain discovery failed in CI: {err}")

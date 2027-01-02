@@ -20,6 +20,9 @@ impl Manifest {
         field(&mut out, "name", &self.project.name);
         field(&mut out, "version", &self.project.version);
         field(&mut out, "std", self.project.std.as_str());
+        if let Some(toolchain) = self.project.toolchain {
+            field(&mut out, "toolchain", &toolchain.to_string());
+        }
 
         if let Some(lib) = &self.lib {
             out.push_str("\n[lib]\n");
@@ -294,6 +297,11 @@ mod tests {
             text(),
             text(),
             prop::sample::select(CppStd::ALL.to_vec()),
+            prop::option::of(
+                (1..99u32, 1..99u32).prop_map(|(major, build)| {
+                    format!("llvm-{major}.1.0-{build}").parse().unwrap()
+                }),
+            ),
             prop::option::of(target_spec()),
             prop::collection::vec(
                 target_spec().prop_map(|mut spec| {
@@ -304,12 +312,19 @@ mod tests {
             ),
             prop::collection::btree_map(text(), dependency_spec(), 0..4),
         )
-            .prop_map(|(name, version, std, lib, bins, dependencies)| Manifest {
-                project: Project { name, version, std },
-                lib,
-                bins,
-                dependencies: dependencies.into_iter().collect::<BTreeMap<_, _>>(),
-                unused_keys: Vec::new(),
+            .prop_map(|(name, version, std, toolchain, lib, bins, dependencies)| {
+                Manifest {
+                    project: Project {
+                        name,
+                        version,
+                        std,
+                        toolchain,
+                    },
+                    lib,
+                    bins,
+                    dependencies: dependencies.into_iter().collect::<BTreeMap<_, _>>(),
+                    unused_keys: Vec::new(),
+                }
             })
     }
 

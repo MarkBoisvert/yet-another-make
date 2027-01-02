@@ -373,7 +373,7 @@ rationale). Summary:
   they take longer to build and have an ordinary, stable ABI, so `yam target
   install` builds them once per toolchain and triplet and caches them.
 * **`yam toolchain` and `yam target` command surface**: resolved. `yam toolchain
-  install <toolchain>` / `yam toolchain update`, and `yam target install`, `list` and
+  install`, `list` and `remove` (below), and `yam target install`, `list` and
   `remove` (above). Both are explicit: switching the compiler, or adding a target
   triplet, is a deliberate action, never something a build triggers. See
   [release.md](release.md)'s Two-Tier Path Resolution Fallback Rule, which covers
@@ -395,8 +395,7 @@ rationale). Summary:
 ## Versioning and tagging — Decided (#30)
 
 How `toolchains` versions and tags what it publishes, and how `yam` chooses
-which toolchain a build uses. It unblocks #30 (`yam toolchain install` / `update`)
-and gives #32 its version rule. The package registry's naming and versioning stay
+which toolchain a build uses. The package registry's naming and versioning stay
 open in [packages.md](packages.md), though they should reuse whatever this settles.
 
 ### Toolchain names and versions
@@ -485,6 +484,23 @@ the version, and a `help:` with the exact command: `yam toolchain install
 "the newest installed" version, so installing another toolchain can't silently
 change what an existing project builds with.
 
+So when a new `yam` release has a new default, a project without a pin stops building
+until that toolchain is installed, even if the old default still is. The same `yam`
+version always means the same compiler:
+
+```text
+error: this version of yam uses toolchain `llvm-23.1.6-1`, which isn't installed
+
+help: run `yam toolchain install` to install it, or pin an installed one with `toolchain = "<toolchain>"` in `[project]` (see `yam toolchain list`)
+```
+
+**There's no override.** `YAM_CXX` and `YAM_CLANG_SCAN_DEPS`, which pointed a build at
+any Clang, were removed with #30: what a build uses is the pin or the default.
+
+**Hosts without a published toolchain** (everything but Linux x86_64 so far) still use
+a Clang 22 or newer from `PATH`, unless the project has a pin. Each switches to
+installed toolchains when the `toolchains` repo publishes one for it.
+
 ### Relationship to packages
 
 A prebuilt package records the full target it was built for. Resolution accepts a
@@ -514,13 +530,26 @@ The one risk in accepting older libc++ majors: Clang occasionally fixes an ABI b
 in a major version (and keeps the old behavior under `-fclang-abi-compat=<major>`).
 How `yam` handles that is open (below).
 
-### Left for #30
+### The `yam toolchain` commands
 
-* What `yam toolchain update` does beyond installing the release's default (for
-  example, whether it looks for newer `<build>`s of the same LLVM release, or
-  offers to rebuild the target triplets installed for the previous toolchain).
-* How installed toolchain versions are listed and removed.
-* Whether `YAM_CXX` stays as an explicit escape hatch to a system Clang (with #32).
+* **`yam toolchain install [<toolchain>]`** downloads the toolchain (the release's
+  default, if none is named), checks it, and builds the host's target triplet with it.
+  * The default is fetched by the index digest compiled into `yam`. Any other
+    toolchain is fetched by its tag. Either way the manifest and the tarball must
+    match the digests that lead to them, before anything is unpacked. The digests are
+    recorded in the installed directory's `yam-install.json`.
+  * The toolchain is unpacked elsewhere and renamed into place, and the target
+    triplet's `yam-target.json` is written last. So an interrupted install never looks
+    finished, and running the command again completes it.
+  * One install runs at a time; another waits for it.
+  * On Linux, building the host's triplet needs glibc's headers (`libc6-dev` or
+    `glibc-devel`), as building any C or C++ program there does, until toolchains carry
+    their own (toolchains M2).
+* **`yam toolchain list`** lists the installed ones and marks the default.
+* **`yam toolchain remove <toolchain>`** deletes it from user space, with the target
+  triplets built with it.
+* **`yam toolchain update` is left out for now.** `install` already gets the default of
+  the `yam` in use, and a newer default comes with a newer `yam`.
 
 ## Open Questions (not yet decided)
 

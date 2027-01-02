@@ -113,6 +113,7 @@ pub fn run(args: &InitArgs) -> Result<()> {
             name: name.clone(),
             version: DEFAULT_VERSION.to_string(),
             std,
+            toolchain: None,
         },
         lib,
         bins: Vec::new(),

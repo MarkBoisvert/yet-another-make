@@ -4,6 +4,8 @@ use std::path::PathBuf;
 use clap::builder::styling::{AnsiColor, Color, Style, Styles};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 
+use crate::toolchain::ToolchainName;
+
 /// Mirrors the color palette cargo uses for its own `--help` output.
 const STYLES: Styles = Styles::styled()
     .header(
@@ -87,6 +89,8 @@ pub enum Command {
     Build(BuildArgs),
     /// Remove the target directory
     Clean(CleanArgs),
+    /// Install, list and remove Clang toolchains
+    Toolchain(ToolchainArgs),
     /// Any other command runs `yam-<verb>` from `PATH` with the remaining arguments
     #[command(external_subcommand)]
     External(Vec<OsString>),
@@ -171,6 +175,35 @@ pub struct CleanArgs {
     /// List every file being removed
     #[arg(short, long)]
     pub verbose: bool,
+}
+
+#[derive(Args)]
+pub struct ToolchainArgs {
+    #[command(subcommand)]
+    pub command: ToolchainCommand,
+}
+
+#[derive(Subcommand)]
+pub enum ToolchainCommand {
+    /// Download a toolchain and build its C++ standard library
+    Install(ToolchainInstallArgs),
+    /// List the installed toolchains
+    List,
+    /// Remove an installed toolchain
+    Remove(ToolchainRemoveArgs),
+}
+
+#[derive(Args)]
+pub struct ToolchainInstallArgs {
+    /// The toolchain to install, such as `llvm-23.1.6-1` (default: the one this version
+    /// of yam uses)
+    pub toolchain: Option<ToolchainName>,
+}
+
+#[derive(Args)]
+pub struct ToolchainRemoveArgs {
+    /// The toolchain to remove, such as `llvm-23.1.6-1`
+    pub toolchain: ToolchainName,
 }
 
 #[derive(Clone, Copy, ValueEnum)]

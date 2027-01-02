@@ -46,14 +46,17 @@ Yam.toml ─► target model ─► source discovery ─► toolchain ─► std
 2. **Discover sources** by expanding globs over one walk of the project (#20).
    Directory listings and their mtimes are kept in the state file, so an unchanged
    directory isn't read again (#26).
-3. **Locate the toolchain**: `clang++`, `clang-scan-deps` and `std.cppm` (#16). Each
-   tool comes from an override (`YAM_CXX`, `YAM_CLANG_SCAN_DEPS`), then the bundled
-   toolchain, then `PATH`; `clang-scan-deps` is first looked for next to `clang++`.
-   `std.cppm` comes from `clang++ -print-file-name=libc++.modules.json`.
-   Discovery spawns three processes, so its result is kept in the state file and
-   reused while a fingerprint of what it looked at still matches (#27): the
-   overrides, `PATH`, the mtime of every directory searched, and the stat of each
-   tool and libc++ file found. Checking it is a few dozen `stat` calls.
+3. **Locate the toolchain**: `clang++`, `clang-scan-deps`, `llvm-ar`, and the host
+   target triplet's libc++ and `std.cppm` (#16, #30, #32). It's the project's pinned
+   toolchain or the release's default, from user space or else the bundled one
+   ([toolchains.md](toolchains.md)). The flags that select its libc++ come from the
+   installed triplet's `yam-target.json`. A host with no published toolchain uses
+   Clang from `PATH`, and asks it for `libc++.modules.json`.
+   The result is kept in the state file and reused while a fingerprint of what the
+   lookup saw still matches (#27): which toolchain is wanted, and the stat of the files
+   that mark it as installed and of each tool and libc++ file found, about 15 `stat`
+   calls. On `PATH`, where looking spawns three processes, it's `PATH` itself and the
+   mtime of every directory searched instead.
 4. **Compute each project's standard** (see
    [One standard per project](#one-standard-per-project--decided)).
 5. **Ensure a `std.pcm`** for each distinct standard in use (see [std.pcm](#stdpcm--decided)).

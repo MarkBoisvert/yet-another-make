@@ -16,7 +16,8 @@ first, legacy headers supported). It is written in Rust and published as the
 * **Package contents check**: cargo package --list
 
 CI (`.github/workflows/ci.yml`) runs fmt and package checks, plus clippy and tests on
-Linux, macOS and Windows with Clang 22 installed. A change isn't done until all of
+Linux, macOS and Windows: with the default toolchain, installed by
+`yam toolchain install`, on Linux, and with Clang 22 on the others. A change isn't done until all of
 those pass.
 
 ### Shell Environment

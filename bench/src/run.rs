@@ -391,7 +391,7 @@ fn machine_info(jobs: usize) -> BTreeMap<String, String> {
         })
         .unwrap_or_else(|| "unknown".into());
     let cores = std::thread::available_parallelism().map_or(0, std::num::NonZero::get);
-    let cxx = yet_another_make::toolchain::Toolchain::discover().map_or_else(
+    let cxx = yet_another_make::toolchain::Toolchain::discover(None).map_or_else(
         |_| "unknown".into(),
         |t| format!("{} ({})", t.cxx.path.display(), t.cxx.version),
     );
